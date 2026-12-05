@@ -1,0 +1,72 @@
+class_name RunState
+extends RefCounted
+## Speed, distance and the two-hit rule.
+
+var tuning: GameTuning
+var time := 0.0
+var distance := 0.0
+var coins := 0
+var troll_left := 0.0 ## > 0 means one hit taken and the troll is close
+var slow_left := 0.0
+var grace_left := 0.0 ## after a hit, so one stumble never counts twice
+var over := false
+var crashed := false ## ran head-on into a big obstacle
+var invincible := false
+var locked_speed := -1.0
+var resume_left := 0.0 ## after the 2D gate room: ramping back up to full speed
+var gates_entered := 0
+
+
+func _init(game_tuning: GameTuning) -> void:
+	tuning = game_tuning
+
+
+func base_speed() -> float:
+	if locked_speed >= 0.0:
+		return locked_speed
+	var steps := floorf(time / tuning.speed_step_interval)
+	return minf(tuning.start_speed + steps * tuning.speed_step, tuning.max_speed)
+
+
+func speed() -> float:
+	var factor := tuning.hit_slow_factor if slow_left > 0.0 else 1.0
+	if resume_left > 0.0:
+		factor *= lerpf(tuning.gate_resume_speed, 1.0, 1.0 - resume_left / tuning.gate_resume_time)
+	return base_speed() * factor
+
+
+func step(delta: float) -> void:
+	time += delta
+	distance += speed() * delta
+	slow_left = maxf(slow_left - delta, 0.0)
+	troll_left = maxf(troll_left - delta, 0.0)
+	grace_left = maxf(grace_left - delta, 0.0)
+	resume_left = maxf(resume_left - delta, 0.0)
+
+
+## Back from the placeholder 2D room.
+func leave_gate_room() -> void:
+	gates_entered += 1
+	resume_left = tuning.gate_resume_time
+
+
+## Falling off the track is an instant catch.
+func fall() -> void:
+	if not invincible:
+		over = true
+
+
+## head_on_tall: ran straight into a tall obstacle.
+func hit(head_on_tall: bool) -> void:
+	if invincible or over or grace_left > 0.0:
+		return
+	if head_on_tall:
+		crashed = true
+		over = true
+		return
+	if troll_left > 0.0:
+		over = true
+		return
+	troll_left = tuning.troll_window
+	grace_left = 0.5
+	slow_left = tuning.hit_slow_time

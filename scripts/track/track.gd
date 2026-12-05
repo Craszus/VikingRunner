@@ -1,0 +1,465 @@
+class_name Track
+extends Node3D
+## Endless chain of pooled chunks, filled with obstacle rows from a seeded RNG.
+
+var tuning: GameTuning
+var chunks: Array[Chunk] = []
+var rng := RandomNumberGenerator.new()
+const SPECIAL := ["bridge", "split", "merge", "fork"]
+const NARROWING := ["bridge", "merge"]
+## Plain road with room beside it for side streets.
+const SIDE_STREETS := ["straight", "left", "right", "ramp_up", "ramp_down"]
+const PLAN_AHEAD := 3
+const LAYOUT_DIR := "res://config/chunk_layouts/"
+## Seconds before a bridge or merge at which the player is moved over.
+const MOVE_LEAD := 0.4
+
+var forced_obstacle := "" ## debug: only place this obstacle
+var forced_kind := "" ## debug: spawn this kind (with straights between)
+var side_entry_chance := 0.6 ## barrels and carts that come out of a side street
+var director: DifficultyDirector
+var layouts := {} ## chunk kind -> Array of ChunkLayout
+var run_time := 0.0 ## set by the game every tick, to time layouts and gates
+var next_gate_time := 0.0
+var gate_s := -INF ## s of the latest gate
+var _player_s := 0.0
+var _last_row_s := -INF
+var _pool := {}
+var _plan: Array[String] = []
+var _last_kind := "straight"
+var _next_s := 0.0
+var _next_transform := Transform3D.IDENTITY
+var _next_row_s := 0.0
+var _heading := 0.0
+var _lane_last := {-1: -INF, 0: -INF, 1: -INF} ## s of the latest obstacle per lane
+var _height := 0.0
+
+
+func setup(game_tuning: GameTuning, seed_value: int) -> void:
+	tuning = game_tuning
+	rng.seed = seed_value
+	director = DifficultyDirector.new(tuning, seed_value + 1)
+	side_entry_chance = tuning.side_entry_chance
+	next_gate_time = tuning.gate_first
+	_next_row_s = tuning.safe_start_distance
+	for kind: String in Chunk.KINDS:
+		_pool[kind] = []
+		layouts[kind] = []
+	for layout in load_layouts():
+		for kind in layout.chunk_kinds:
+			layouts[kind].append(layout)
+	if layouts.straight.is_empty():
+		push_error("No chunk layouts in " + LAYOUT_DIR)
+	update(0.0, tuning.start_speed)
+
+
+## Every layout in config/chunk_layouts.
+static func load_layouts() -> Array[ChunkLayout]:
+	var result: Array[ChunkLayout] = []
+	for file in ResourceLoader.list_directory(LAYOUT_DIR):
+		file = file.trim_suffix(".remap")
+		if file.ends_with(".tres"):
+			result.append(load(LAYOUT_DIR + file))
+	return result
+
+
+## Keeps the configured number of chunks around the player.
+func update(player_s: float, speed: float) -> void:
+	_player_s = player_s
+	while chunks.size() > 0 and _index_of(player_s) > tuning.chunks_behind:
+		var old: Chunk = chunks.pop_front()
+		old.clear_content()
+		remove_child(old)
+		_pool[old.kind].append(old)
+	# Nothing can be built past a fork until the player has picked a branch.
+	while not _fork_pending() and (
+			chunks.is_empty() or chunks.size() - 1 - _index_of(player_s) < tuning.chunks_ahead):
+		_spawn(speed)
+
+
+func frame_at(s: float) -> Transform3D:
+	var chunk := chunks[_index_of(s)]
+	return chunk.frame_at(clampf(s - chunk.start_s, 0.0, chunk.length))
+
+
+## Moves the whole world so the player is near the origin again.
+func shift(offset: Vector3) -> void:
+	for chunk in chunks:
+		chunk.position -= offset
+	_next_transform.origin -= offset
+
+
+func nearby_chunks(s: float) -> Array[Chunk]:
+	var result: Array[Chunk] = []
+	for chunk in chunks:
+		if s > chunk.start_s - 5.0 and s < chunk.start_s + chunk.length + 5.0:
+			result.append(chunk)
+	return result
+
+
+## Called every tick on a fork. The lane (or, from the middle, the last
+## steering direction) picks the branch, and it can change until the roads part.
+func steer_fork(s: float, lane: int, last_steer: int, delta: float) -> void:
+	var chunk := chunk_at(s)
+	if chunk.kind != "fork":
+		return
+	var way := chunk.side
+	if not chunk.chosen:
+		way = lane if lane != 0 else last_steer
+	chunk.aim(way, delta * 6.0)
+	if not chunk.chosen and s >= chunk.start_s + Chunk.FORK_COMMIT:
+		chunk.choose()
+		_next_transform = chunk.transform * _branch_end(chunk)
+
+
+## The end of the taken branch, even if the lean is still easing over.
+func _branch_end(chunk: Chunk) -> Transform3D:
+	var eased := chunk.lean
+	chunk.lean = chunk.side
+	var result := chunk.local_frame(chunk.length)
+	chunk.lean = eased
+	return result
+
+
+func _fork_pending() -> bool:
+	return not chunks.is_empty() and chunks[-1].kind == "fork" and not chunks[-1].chosen
+
+
+func chunk_at(s: float) -> Chunk:
+	return chunks[_index_of(s)]
+
+
+func floor_at(s: float, lane: int) -> float:
+	var chunk := chunk_at(s)
+	var result := chunk.floor_height(s - chunk.start_s, lane)
+	for near in nearby_chunks(s):
+		for o in near.obstacles:
+			if o.kind == "cart" and absf(o.x - near.lane_x(lane, tuning.lane_width)) < 0.3:
+				result = maxf(result, ObstacleTypes.cart_surface(s - o.s))
+	return result
+
+
+## Starts and moves rolling barrels. Returns true when one should be heard.
+func update_moving(player_s: float, speed: float, delta: float) -> bool:
+	var warn := false
+	var closing := speed + ObstacleTypes.ROLL_SPEED
+	for chunk in chunks:
+		for o in chunk.obstacles:
+			var gap: float = o.s - player_s
+			if o.enter != 0 and o.x != o.target_x:
+				# Out of the side street, timed to be in the lane ENTER_DONE s early.
+				var time_left := gap / maxf(speed, 1.0) - ObstacleTypes.ENTER_DONE
+				var way: float = absf(o.x - o.target_x)
+				var pace: float = ObstacleTypes.ENTER_SPEED[o.kind]
+				if way / pace >= time_left:
+					chunk.slide_in(o, maxf(pace, way / maxf(time_left, delta)) * delta)
+			if o.kind != "rolling":
+				continue
+			if not o.rolling and gap > 0.0 and gap / closing <= ObstacleTypes.ROLL_START:
+				o.rolling = true
+			# Stops once well behind the player, before it reaches older obstacles.
+			if o.rolling and gap > -8.0:
+				chunk.roll(o, ObstacleTypes.ROLL_SPEED * delta)
+			if o.rolling and not o.warned and gap > 0.0 and gap / closing <= ObstacleTypes.ROLL_WARNING:
+				o.warned = true
+				warn = true
+	return warn
+
+
+## "full" (3 lanes), "narrow" (bridge, 2 lanes) or "single" (merge).
+func layout_at(s: float, speed: float) -> String:
+	var lead := speed * MOVE_LEAD
+	for chunk in nearby_chunks(s + lead):
+		var offset := s - chunk.start_s
+		if chunk.kind == "bridge" and offset >= -lead and offset < chunk.length:
+			return "narrow"
+		if chunk.kind == "merge" and offset >= Chunk.SINGLE_FROM - lead and offset < Chunk.SINGLE_TO:
+			return "single"
+	return "full"
+
+
+func _index_of(s: float) -> int:
+	for i in chunks.size():
+		if s < chunks[i].start_s + chunks[i].length:
+			return i
+	return chunks.size() - 1
+
+
+func _spawn(speed: float) -> void:
+	while _plan.size() < PLAN_AHEAD:
+		_plan.append(_pick_kind())
+	var kind: String = _plan.pop_front()
+	var chunk: Chunk
+	if _pool[kind].is_empty():
+		chunk = Chunk.new()
+		chunk.setup(kind, tuning.lane_width)
+	else:
+		chunk = _pool[kind].pop_back()
+	chunk.start_s = _next_s
+	chunk.transform = _next_transform
+	add_child(chunk)
+	chunk.reset_physics_interpolation()
+	chunks.append(chunk)
+	_next_s += chunk.length
+	_next_transform = chunk.end_transform()
+	_fill(chunk, speed)
+
+
+## Plans kinds ahead of spawning so a chunk knows what comes after it.
+func _pick_kind() -> String:
+	var previous := _last_kind
+	var kind := "straight"
+	var planned_s := _next_s
+	for planned in _plan:
+		planned_s += Chunk.KINDS[planned].length
+	if planned_s >= tuning.safe_start_distance:
+		var roll := rng.randf()
+		if forced_kind != "":
+			kind = "straight" if previous == forced_kind else forced_kind
+		elif roll < 0.4:
+			kind = "straight"
+		elif roll < 0.6:
+			kind = "left" if rng.randf() < 0.5 else "right"
+		elif roll < 0.7:
+			kind = "ramp_up" if rng.randf() < 0.5 else "ramp_down"
+		# No second ramp right after it: the crossing road needs the headroom.
+		elif _plan.size() >= 2 and _plan[-2] == "fork" and kind.begins_with("ramp"):
+			kind = "straight"
+		else:
+			kind = SPECIAL[rng.randi_range(0, SPECIAL.size() - 1)]
+		if SPECIAL.has(kind) and SPECIAL.has(previous):
+			kind = "straight"
+		# After a fork the road goes up (over the other) or down (under it).
+		if previous == "fork":
+			kind = "ramp_up" if rng.randf() < 0.5 else "ramp_down"
+	# Never turn more than 90 degrees from the start heading, so no loops.
+	var turn: float = Chunk.KINDS[kind].turn
+	if absf(_heading + turn) > 90.0:
+		kind = "right" if turn > 0.0 else "left"
+	# Stay within one ramp of the start height.
+	var rise: float = Chunk.KINDS[kind].rise
+	if absf(_height + rise) > 4.0:
+		kind = "ramp_down" if rise > 0.0 else "ramp_up"
+	_heading += Chunk.KINDS[kind].turn
+	_height += Chunk.KINDS[kind].rise
+	_last_kind = kind
+	return kind
+
+
+func _fill(chunk: Chunk, speed: float) -> void:
+	var end_s := chunk.start_s + chunk.length
+	var gap := maxf(speed * tuning.row_gap_seconds, tuning.min_row_gap)
+	# Keep clear: lanes are about to disappear here.
+	var limit := end_s - 1.0
+	var ahead := end_s
+	for planned in _plan:
+		if NARROWING.has(planned):
+			limit = minf(limit, ahead - speed * 1.2)
+			break
+		ahead += Chunk.KINDS[planned].length
+	if chunk.kind == "merge":
+		return
+	_maybe_gate(chunk, speed)
+	if chunk.kind == "fork":
+		_fill_fork(chunk, gap, speed)
+		_next_row_s = end_s + gap
+		return
+	if chunk.kind == "left" or chunk.kind == "right":
+		# No obstacles in the first 2 s of a curve.
+		_next_row_s = maxf(_next_row_s, chunk.start_s + speed * 2.0)
+	elif chunk.kind == "bridge":
+		_next_row_s = maxf(_next_row_s, chunk.start_s + speed)
+	elif chunk.kind == "split":
+		_add_high_coins(chunk)
+	_next_row_s = maxf(_next_row_s, chunk.start_s + 1.0)
+	var layout: ChunkLayout = director.pick(layouts[chunk.kind], _time_at(chunk.start_s, speed))
+	var mirror := rng.randf() < 0.5
+	var lanes := ChunkLayout.lanes_for(chunk.kind)
+	var row_index := 0
+	var clear := tuning.gate_clear * speed
+	while _next_row_s < limit:
+		if absf(_next_row_s - gate_s) < clear:
+			_next_row_s = gate_s + clear + 0.01 # past it, despite rounding
+			continue
+		var offset := _next_row_s - chunk.start_s
+		var spacing := ChunkLayout.DEFAULT_SPACING
+		if layout == null:
+			# Breather: coins only.
+			_coin_line(chunk, offset, lanes[rng.randi_range(0, lanes.size() - 1)], gap * spacing)
+		else:
+			var row: String = layout.rows[row_index % layout.rows.size()]
+			var cells := ChunkLayout.cells_of(row)
+			if mirror:
+				cells = cells.reverse()
+			spacing = ChunkLayout.spacing_of(row)
+			_add_row(chunk, offset, cells, lanes, gap * spacing)
+			row_index += 1
+		_next_row_s += gap * spacing
+
+
+## Run time when the player is expected to reach s.
+func _time_at(s: float, speed: float) -> float:
+	return run_time + maxf(s - _player_s, 0.0) / maxf(speed, 1.0)
+
+
+## Risk and reward: one branch is harder and has the coins.
+func _fill_fork(chunk: Chunk, gap: float, speed: float) -> void:
+	chunk.set_ramp(Chunk.KINDS[_plan[0]].rise, rng.randf() < 0.5)
+	var rich := -1 if rng.randf() < 0.5 else 1
+	var time := _time_at(chunk.start_s, speed)
+	for branch: int in [-1, 1]:
+		chunk.side = branch
+		chunk.lean = branch
+		var layout: ChunkLayout = director.pick(layouts.fork, time)
+		if branch != rich and layout != null:
+			# The safe branch is one step easier.
+			var easier: Array = layouts.fork.filter(func(l: ChunkLayout) -> bool: return l.difficulty < layout.difficulty)
+			layout = easier.pick_random() if not easier.is_empty() else layout
+		var offset := Chunk.FORK_COMMIT + 8.0
+		var row_index := 0
+		while offset < chunk.length - 4.0:
+			if layout != null:
+				var row: String = layout.rows[row_index % layout.rows.size()]
+				var cells := ChunkLayout.cells_of(row)
+				_add_row(chunk, offset, cells, [-1, 0, 1], gap, branch == rich)
+				row_index += 1
+			elif branch == rich:
+				_coin_line(chunk, offset, rng.randi_range(-1, 1), gap)
+			offset += gap * 1.2
+	chunk.side = -1
+	chunk.lean = -1.0
+
+
+func _add_high_coins(chunk: Chunk) -> void:
+	for i in 18:
+		chunk.add_coin(Chunk.HIGH_TOP + 1.0 + i * 1.5, 0, tuning.lane_width)
+
+
+## One layout row. '$' (or, with coins_everywhere, any open lane) gets coins.
+func _add_row(chunk: Chunk, offset: float, cells: String, lanes: Array, room: float,
+		coins_everywhere := false) -> void:
+	var placed: Array[Dictionary] = []
+	var coin_lanes: Array[int] = []
+	for i in cells.length():
+		var ch := cells[i]
+		var lane: int = lanes[i]
+		if ch == "$" or (ch == "." and coins_everywhere and coin_lanes.is_empty()):
+			coin_lanes.append(lane)
+		if ChunkLayout.OPEN.contains(ch):
+			continue
+		placed.append(_place(chunk, _cell_kind(ch, chunk, offset, lane), offset, lane))
+	_last_row_s = maxf(_last_row_s, chunk.start_s + offset)
+	var used: Array = placed.map(func(o: Dictionary) -> int: return o.lane)
+	for o in placed:
+		if _comes_from_side(chunk, o, used):
+			continue
+		if o.kind == "cart" and rng.randf() < 0.5:
+			for d: float in [-1.0, 0.0, 1.0]:
+				chunk.add_coin(offset + d, o.lane, tuning.lane_width, ObstacleTypes.CART_HEIGHT)
+	for lane in coin_lanes:
+		_coin_line(chunk, offset, lane, room)
+
+
+## 5-10 coins in a lane, starting a little before offset and ending before the next row.
+func _coin_line(chunk: Chunk, offset: float, lane: int, room: float) -> void:
+	for i in rng.randi_range(5, 10):
+		var coin_offset := offset + i * 1.2 - 3.0
+		if coin_offset > 0.0 and coin_offset < chunk.length and coin_offset < offset + room - 3.0:
+			chunk.add_coin(coin_offset, lane, tuning.lane_width)
+
+
+func _place(chunk: Chunk, kind: String, offset: float, lane: int) -> Dictionary:
+	_lane_last[lane] = chunk.start_s + offset
+	return chunk.add_obstacle(kind, offset, lane, tuning.lane_width)
+
+
+## Often lets a barrel or cart come out of a side street instead of standing
+## there. Only on plain road, and never through a lane taken in the same row.
+func _comes_from_side(chunk: Chunk, o: Dictionary, used: Array) -> bool:
+	if not SIDE_STREETS.has(chunk.kind) or not ObstacleTypes.CAN_ENTER.has(o.kind):
+		return false
+	if rng.randf() > side_entry_chance:
+		return false
+	var from: int = o.lane
+	if from == 0:
+		var free: Array = [-1, 1].filter(func(l: int) -> bool: return not used.has(l))
+		if free.is_empty():
+			return false
+		from = free[rng.randi_range(0, free.size() - 1)]
+		# It crosses that lane, so no rolling barrel may come down it here.
+		_lane_last[from] = maxf(_lane_last[from], o.s)
+	chunk.enter_from_side(o, from, tuning.lane_width)
+	return true
+
+
+## The obstacle for a layout character. Rolling barrels need a chunk that does
+## not bend, an empty lane behind them (so they never roll through another
+## obstacle) and no gate just behind them.
+func _cell_kind(ch: String, chunk: Chunk, offset: float, lane: int) -> String:
+	var s := chunk.start_s + offset
+	var room: float = s - _lane_last[lane]
+	var can_roll := offset > 14.0 and room > 18.0 and not ["left", "right", "fork"].has(chunk.kind) \
+			and (s < gate_s or s - gate_s > tuning.gate_clear * 2.0 * tuning.max_speed)
+	if forced_obstacle != "" and (forced_obstacle != "rolling" or can_roll):
+		return forced_obstacle
+	var kinds: Array = ChunkLayout.CELLS[ch].duplicate()
+	if not can_roll:
+		kinds.erase("rolling")
+	if kinds.is_empty():
+		return "barrel"
+	return kinds[rng.randi_range(0, kinds.size() - 1)]
+
+
+## Plans the placeholder 2D gate when its time comes, on plain 3-lane road
+## with empty track for gate_clear seconds on both sides.
+func _maybe_gate(chunk: Chunk, speed: float) -> void:
+	if not SIDE_STREETS.has(chunk.kind):
+		return
+	var clear := tuning.gate_clear * speed
+	var at := chunk.start_s + (next_gate_time - _time_at(chunk.start_s, speed)) * speed
+	at = maxf(at, maxf(chunk.start_s + 8.0, _last_row_s + clear))
+	if at <= chunk.start_s + chunk.length - 8.0:
+		_add_gate(chunk, at, speed)
+
+
+func _add_gate(chunk: Chunk, s: float, speed: float) -> void:
+	chunk.add_gate(s - chunk.start_s, rng.randi_range(-1, 1), tuning.lane_width)
+	gate_s = s
+	next_gate_time = _time_at(s, speed) + rng.randf_range(tuning.gate_interval_min, tuning.gate_interval_max)
+
+
+## Debug: a gate a few seconds ahead, clearing obstacles around it.
+func spawn_gate_now(player_s: float, speed: float) -> bool:
+	var s := player_s + speed * (tuning.gate_show_ahead + 1.0)
+	var clear := tuning.gate_clear * speed
+	for chunk in chunks:
+		var at := maxf(s, chunk.start_s + 8.0)
+		if not SIDE_STREETS.has(chunk.kind) or not chunk.gate.is_empty() or at > chunk.start_s + chunk.length - 8.0:
+			continue
+		for other in chunks:
+			other.remove_obstacles(func(o: Dictionary) -> bool:
+				return absf(o.s - at) < clear or (o.kind == "rolling" and o.s > at and o.s < at + clear * 3.0))
+		_add_gate(chunk, at, speed)
+		return true
+	return false
+
+
+## Shows gates gate_show_ahead seconds before the player reaches them.
+## Returns seconds to the next gate, from a placed gate or the plan.
+func update_gates(player_s: float, speed: float) -> float:
+	var next := INF
+	for chunk in chunks:
+		if chunk.gate.is_empty() or chunk.gate.used:
+			continue
+		var seconds: float = (chunk.gate.s - player_s) / maxf(speed, 1.0)
+		chunk.gate.node.visible = seconds <= tuning.gate_show_ahead
+		next = minf(next, seconds)
+	return next if next < INF else next_gate_time - run_time
+
+
+## Pooled chunks are outside the tree, so they must be freed by hand.
+func _notification(what: int) -> void:
+	if what == NOTIFICATION_PREDELETE:
+		for list: Array in _pool.values():
+			for chunk: Chunk in list:
+				chunk.free()

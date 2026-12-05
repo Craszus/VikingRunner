@@ -1,0 +1,47 @@
+[gd_resource type="Resource" script_class="GameTuning" load_steps=2 format=3]
+
+[ext_resource type="Script" path="res://scripts/game/game_tuning.gd" id="1"]
+
+[resource]
+script = ExtResource("1")
+start_speed = 10.0
+speed_step = 0.15
+speed_step_interval = 10.0
+max_speed = 28.0
+lane_width = 2.5
+lane_change_time = 0.15
+jump_height = 1.6
+jump_airtime = 0.6
+fast_drop_speed = 14.0
+slide_duration = 0.7
+input_buffer = 0.15
+player_height = 1.8
+hit_slow_factor = 0.85
+hit_slow_time = 3.0
+troll_window = 8.0
+camera_back = 6.0
+camera_up = 3.5
+camera_look_ahead = 10.0
+camera_lag = 0.15
+chunks_ahead = 6
+chunks_behind = 2
+origin_shift_distance = 500.0
+safe_start_distance = 60.0
+row_gap_seconds = 1.0
+min_row_gap = 9.0
+side_entry_chance = 0.6
+warmup_time = 30.0
+read_time = 15.0
+pressure_min = 35.0
+pressure_max = 60.0
+breather_time = 10.0
+difficulty_step_time = 60.0
+gate_first = 180.0
+gate_interval_min = 180.0
+gate_interval_max = 300.0
+gate_show_ahead = 3.0
+gate_clear = 2.0
+gate_room_time = 2.0
+gate_fade_time = 0.5
+gate_resume_speed = 0.6
+gate_resume_time = 3.0

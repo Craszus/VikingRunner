@@ -1,0 +1,26 @@
+# Viking Runner – fase 1 (greybox)
+
+Spesifikasjon: https://claude.ai/artifact/GrKyANBh9DBeg7BXB4GK8k
+
+Styring: A/D eller piler = fil, W/Space/Opp = hopp, S/Ned = skli, R = restart, F1 = debug. Sveip på mobil.
+Tall justeres i `config/game_tuning.tres`.
+Test: `godot --headless --path . -s res://tests/smoke_test.gd`
+
+## Ferdig
+Smal bro, ramper, hevet delt vei, sammenslåing (kan tvinges fra F1-panelet). Rette strekk og svinger (45°) med pooling og floating origin, 3 filer, hopp/skli/filbytte med inputbuffer,
+barrel, hekk, tau, kasser, mynter, to-treffs-regelen med troll, HUD, restart, enkel debugpanel.
+
+Vogn (løp opp rampen og over taket, eller bytt fil) og rullende tønne (ruller mot deg, pipelyd 1,5 s før). Tønner og vogner kommer ofte ut av sidegater på vanlig vei (ikke bro, gaffel, splitt eller innsnevring) og står i filen sin 1,2 s før du kommer. Store hindre (kasser) rett forfra = krasj; små = trollet. Veivalg (gaffel): filen kan byttes helt til veiene skilles; etter gaffelen går din vei over eller under den andre. Filen avgjør grenen; midtfilen går til siden du sist kom fra. Én gren har mynter og flere hindre.
+
+Hindrene kommer fra håndlagde mønstre i `config/chunk_layouts/*.tres` (3–6 per banetype, vanskelighet 1–5, se forklaringen øverst i `scripts/track/chunk_layout.gd`). DifficultyDirector velger mønster etter tid: 0–30 s lett, deretter lese (≤2) → press (opp til maks) → pause (bare mynter); maks øker med 1 hvert minutt opp til 5.
+
+2D-port (cyan): første etter ca. 3 min, så hvert 3.–5. min, i én fil, synlig 3 s før. Gjennom = svart skjerm «2D-ROM – 20–40 s» i 2 s, så videre i 60 % fart opp til full over 3 s. Annen fil = hopp over.
+
+Debugpanel (F1 / tre fingre): FPS, draw calls, udødelig, lås fart, tving banetype/hinder/vanskelighet, «Port nå», frø-felt (samme frø = samme bane). Valgene beholdes ved restart.
+
+## Bygg
+Android (APK, debug-signert): `godot --headless --path . --export-debug Android build/VikingRunner.apk`
+Windows: `godot --headless --path . --export-release Windows build/VikingRunner.exe`
+
+## Gjenstår
+- Fps-test på en mellomklasse Android-telefon

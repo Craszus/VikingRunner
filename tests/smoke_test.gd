@@ -1,0 +1,404 @@
+extends SceneTree
+## godot --headless --path . -s res://tests/smoke_test.gd
+
+const DT := 1.0 / 60.0
+var _failed := 0
+
+
+func _initialize() -> void:
+	_run.call_deferred()
+
+
+func _run() -> void:
+	var game: Node = _new_game()
+	game.run.invincible = true
+	var worst_pos := 0.0
+	var seen := {}
+	for i in 60 * 60 * 10:
+		game.step(DT)
+		worst_pos = maxf(worst_pos, game.player.position.length())
+		for chunk: Chunk in game.track.chunks:
+			seen[chunk.kind] = true
+		if i % 600 == 0:
+			_check_track(game)
+			await process_frame
+	_check(game.run.distance > 6000.0, "10 min run, %d m" % game.run.distance)
+	_check(seen.size() == Chunk.KINDS.size(), "all %d track types appear" % seen.size())
+	_check(worst_pos < 540.0, "floating origin, max %.0f m from origin" % worst_pos)
+	_check(game.track.chunks.size() <= 9, "chunk count stays bounded")
+	var times: Array[float] = game.gate_times
+	_check(times.size() >= 2 and times[0] > 165.0 and times[0] < 200.0, "first gate at about 3 min (%s)" % [times])
+	for i in range(1, times.size()):
+		var between := times[i] - times[i - 1]
+		_check(between > 170.0 and between < 315.0, "gates 3-5 min apart (%.0f s)" % between)
+	game.free()
+
+	game = _new_game()
+	var p: Player = game.player
+	p.try_action("jump")
+	var apex := 0.0
+	for i in 40:
+		p.step(DT)
+		apex = maxf(apex, p.height)
+	_check(absf(apex - 1.6) < 0.05 and p.height == 0.0, "jump apex %.2f and lands" % apex)
+	p.try_action("slide")
+	_check(p.body_height() < 1.1, "slide fits under the rope")
+	var run: RunState = game.run
+	run.hit(false)
+	_check(not run.over and run.troll_left > 0.0, "first hit brings the troll")
+	run.hit(false)
+	_check(not run.over, "no double hit from one stumble")
+	for i in 40:
+		run.step(DT)
+	run.hit(false)
+	_check(run.over, "second hit within 8 s ends the run")
+	game.free()
+
+	game = _new_game()
+	game.run.hit(true)
+	_check(game.run.over and game.run.crashed, "big obstacle head-on is a crash")
+	game.free()
+
+	# Swapping branch late, just before the roads part.
+	game = _run_to("fork", 36.0, -1)
+	var late: Chunk = game.track.chunk_at(game.run.distance)
+	_check(not late.chosen and late.side == -1, "fork still open 36 m in")
+	game.player.try_action("right")
+	var biggest := 0.0
+	while game.run.distance < late.start_s + 80.0:
+		var before: Vector3 = game.player.global_transform * Vector3(game.player.lateral, 0, 0)
+		game.step(DT)
+		var after: Vector3 = game.player.global_transform * Vector3(game.player.lateral, 0, 0)
+		biggest = maxf(biggest, before.distance_to(after))
+	_check(late.side == 1 and game.player.lane == 0, "one press from the left lane swaps branch")
+	_check(biggest < 0.8, "no jump when swapping (max %.2f m per tick)" % biggest)
+	var next: Chunk = game.track.chunks[game.track.chunks.find(late) + 1]
+	_check(next.position.distance_to(late.end_transform().origin) < 0.01, "track continues after a swap")
+	game.free()
+
+	var exits := {}
+	for i in 16:
+		game = _run_to("fork", 1.0)
+		var f: Chunk = game.track.chunk_at(game.run.distance)
+		exits[f.crosses] = true
+		if f.crosses:
+			# Where the other road passes our centre line it must be well above.
+			var ours := -11.0
+			for q: Vector3 in f.exit_points(1):
+				if absf(q.x - ours) < 4.0 and q.y - f.rise_after < 3.5:
+					_check(false, "crossing too low: %.1f m" % (q.y - f.rise_after))
+					break
+			var reaches: bool = f.exit_points(1).any(func(p: Vector3) -> bool: return p.x < ours)
+			_check(reaches, "crossing road gets past ours")
+		game.free()
+		if exits.size() == 2 and exits.has(true):
+			break
+	_check(exits.size() == 2, "other road both turns away and crosses over")
+
+	var ramps := {}
+	for i in 12:
+		game = _run_to("fork", 1.0)
+		var fork: Chunk = game.track.chunk_at(game.run.distance)
+		ramps[game.track.chunks[game.track.chunks.find(fork) + 1].kind if fork.chosen else fork.rise_after] = true
+		game.free()
+	_check(ramps.has(4.0) and ramps.has(-4.0), "some forks go over, some under")
+
+	_test_track_types()
+	_test_cart()
+	_test_rolling(false)
+	_test_rolling(true)
+	_test_layouts()
+	_test_director()
+	_test_gate(true)
+	_test_gate(false)
+	_test_side_entry("cart")
+	_test_side_entry("barrel")
+	print("FAILED: %d" % _failed if _failed else "ALL PASSED")
+	quit(1 if _failed else 0)
+
+
+## Starts a game on a forced track type and runs until `offset` metres into it.
+func _run_to(kind: String, offset: float, lane := 0) -> Node:
+	# Low hurdles only, so nothing changes the floor height under the player.
+	var game: Node = _new_game(kind, "hurdle")
+	game.run.invincible = true
+	var target: Chunk = null
+	while target == null:
+		game.step(DT)
+		var here: Chunk = game.track.chunk_at(game.run.distance)
+		if here.kind == kind:
+			target = here
+		elif game.player.lane != lane and game.player.layout == "full":
+			game.player.try_action("left" if lane < game.player.lane else "right")
+	while game.run.distance < target.start_s + offset:
+		game.step(DT)
+	return game
+
+
+func _test_track_types() -> void:
+	var game := _run_to("bridge", 12.0)
+	var p: Player = game.player
+	_check(p.layout == "narrow" and absf(absf(p.lateral) - 1.25) < 0.05, "bridge moves middle player to 1.25 m")
+	game.run.invincible = false
+	game.run.troll_left = 0.0
+	p.try_action("left" if p.lane < 0 else "right")
+	game.step(DT)
+	_check(game.run.over, "steering off the bridge ends the run")
+	game.free()
+
+	game = _run_to("merge", 15.0, 1)
+	_check(game.player.layout == "single" and absf(game.player.lateral) < 0.05, "merge forces the middle")
+	game.player.try_action("left")
+	_check(game.player.lane == 0, "no steering in the single lane")
+	game.free()
+
+	game = _run_to("split", 30.0)
+	_check(absf(game.player.height - Chunk.HIGH) < 0.05, "middle lane climbs to %.1f m" % game.player.height)
+	var coins: int = game.run.coins
+	for i in 60:
+		game.step(DT)
+	_check(game.run.coins > coins, "coins on the high route")
+	game.player.try_action("left")
+	for i in 40:
+		game.step(DT)
+	_check(game.player.height < 0.05 and game.player.lane == -1, "drops down from the high route")
+	game.player.try_action("right")
+	game.step(DT)
+	_check(game.player.lane == -1, "bounces off the side of the high route")
+	game.free()
+
+	for way: int in [-1, 1]:
+		game = _run_to("fork", 80.0, way)
+		var fork: Chunk = game.track.chunk_at(game.run.distance)
+		var moved: float = (fork.transform.affine_inverse() * game.player.position).x
+		_check(fork.chosen and signf(moved) == way, "lane %d takes that branch (%.1f m)" % [way, moved])
+		var after: Chunk = game.track.chunks[game.track.chunks.find(fork) + 1]
+		_check(after.position.distance_to(fork.end_transform().origin) < 0.01, "track continues from the branch")
+		game.free()
+
+	game = _run_to("ramp_up", 29.0)
+	var chunk: Chunk = game.track.chunk_at(game.run.distance)
+	_check(absf(chunk.end_transform().origin.y - chunk.position.y - 4.0) < 0.01, "ramp rises 4 m")
+	game.free()
+
+
+## Straight track full of one obstacle. Returns the game and the first such
+## obstacle that `accept` likes, with the player already in lane `lane_of(o)`.
+func _obstacle_game(kind: String, accept := func(_c: Chunk, _o: Dictionary) -> bool: return true,
+		lane_of := func(o: Dictionary) -> int: return o.lane) -> Array:
+	var game: Node = _new_game("straight", kind)
+	game.run.invincible = true
+	var best: Dictionary = {}
+	for chunk: Chunk in game.track.chunks:
+		for o in chunk.obstacles:
+			if o.kind == kind and accept.call(chunk, o) and (best.is_empty() or o.s < best.s):
+				best = o
+	var lane: int = lane_of.call(best)
+	while game.player.lane != lane:
+		game.player.try_action("left" if lane < game.player.lane else "right")
+		for i in 12:
+			game.step(DT)
+	return [game, best]
+
+
+func _test_cart() -> void:
+	var found := _obstacle_game("cart")
+	var game: Node = found[0]
+	var cart: Dictionary = found[1]
+	while game.run.distance < cart.s - 8.0:
+		game.step(DT)
+	game.run.invincible = false
+	var top := 0.0
+	while game.run.distance < cart.s + 1.0:
+		game.step(DT)
+		top = maxf(top, game.player.height)
+	_check(absf(top - 1.8) < 0.05 and game.run.troll_left == 0.0, "runs up the ramp onto the cart (%.2f m)" % top)
+	for i in 30:
+		game.step(DT)
+	_check(game.player.height < 1.8, "drops off the front of the cart")
+	game.free()
+
+	# Steering into the side of a cart from the next lane is a stumble.
+	# Needs a cart with nothing in the lane beside it.
+	var free_beside := func(chunk: Chunk, o: Dictionary) -> bool:
+		var next: int = 1 if o.lane < 1 else -1
+		for other in chunk.obstacles:
+			if other.lane == o.lane + next and absf(other.s - o.s) < 12.0:
+				return false
+		return true
+	var beside_of := func(o: Dictionary) -> int: return o.lane + (1 if o.lane < 1 else -1)
+	found = _obstacle_game("cart", free_beside, beside_of)
+	game = found[0]
+	cart = found[1]
+	var beside: int = 1 if cart.lane < 1 else -1
+	while game.run.distance < cart.s:
+		game.step(DT)
+	game.run.invincible = false
+	game.player.try_action("left" if beside > 0 else "right")
+	game.step(DT)
+	_check(game.run.troll_left > 0.0 and not game.run.over and game.player.lane == cart.lane + beside,
+		"side of a cart: stumble and bounce back (troll %.1f, lane %d, cart lane %d, h %.2f)" % [
+			game.run.troll_left, game.player.lane, cart.lane, game.player.height])
+	game.free()
+
+
+func _test_rolling(jump: bool) -> void:
+	var found := _obstacle_game("rolling")
+	var game: Node = found[0]
+	var barrel: Dictionary = found[1]
+	var start_s: float = barrel.s
+	var warned_at := -1.0
+	var jumped := false
+	while barrel.s > game.run.distance - 1.0:
+		var before: int = game.warnings
+		game.step(DT)
+		if game.warnings > before and warned_at < 0.0:
+			warned_at = game.run.time
+		var meet: float = (barrel.s - game.run.distance) / (game.run.speed() + 4.0)
+		if barrel.rolling and meet < 0.6:
+			game.run.invincible = false
+		if jump and not jumped and meet < 0.3:
+			game.player.try_action("jump")
+			jumped = true
+	var lead: float = game.run.time - warned_at
+	if jump:
+		_check(game.run.troll_left == 0.0, "jumping over a rolling barrel (lane %d, barrel %d)" % [game.player.lane, barrel.lane])
+	else:
+		_check(start_s - barrel.s > 5.0, "barrel rolled %.1f m towards the player" % (start_s - barrel.s))
+		_check(absf(lead - 1.5) < 0.2, "warning %.2f s before it arrives" % lead)
+		_check(game.run.troll_left > 0.0, "standing still: the rolling barrel hits")
+	game.free()
+
+
+func _test_layouts() -> void:
+	var all := Track.load_layouts()
+	var per_kind := {}
+	for layout in all:
+		var problem := layout.problems()
+		if problem != "":
+			_check(false, "layout %s: %s" % [layout.resource_path, problem])
+		for kind in layout.chunk_kinds:
+			per_kind[kind] = per_kind.get(kind, 0) + 1
+	for kind: String in Chunk.KINDS:
+		if kind != "merge":
+			_check(per_kind.get(kind, 0) >= 3 and per_kind.get(kind, 0) <= 6,
+				"%s has %d layouts" % [kind, per_kind.get(kind, 0)])
+	var levels := {}
+	for layout in all:
+		levels[layout.difficulty] = true
+	_check(levels.size() == 5, "layouts cover difficulty 1-5")
+
+
+func _test_director() -> void:
+	var tuning: GameTuning = load("res://config/game_tuning.tres")
+	var d := DifficultyDirector.new(tuning, 1)
+	_check(d.range_at(10.0) == Vector2i(1, 1), "first 30 s: difficulty 1")
+	_check(d.phase_at(35.0) == "read" and d.range_at(35.0).y <= 2, "then a read segment")
+	_check(d.phase_at(50.0) == "pressure", "then pressure")
+	var phases := {}
+	var t := 0.0
+	while t < 600.0:
+		phases[d.phase_at(t)] = true
+		t += 1.0
+	_check(phases.has("breather") and d.max_at(600.0) == 5 and d.max_at(2000.0) == 5,
+		"breathers come, max difficulty reaches and stays at 5")
+
+
+## Through a gate: dark room, then on at 60% speed. Beside it: nothing happens.
+func _test_gate(enter: bool) -> void:
+	var game: Node = _new_game("straight")
+	game.run.invincible = true
+	for i in 120:
+		game.step(DT)
+	_check(game.track.spawn_gate_now(game.run.distance, game.run.speed()), "debug spawns a gate")
+	var gate: Dictionary = {}
+	for chunk: Chunk in game.track.chunks:
+		if not chunk.gate.is_empty():
+			gate = chunk.gate
+	var lane: int = gate.lane if enter else (1 if gate.lane < 1 else 0)
+	var hidden_early: bool = not gate.node.visible
+	var cleared := true
+	for chunk: Chunk in game.track.chunks:
+		for o in chunk.obstacles:
+			if absf(o.s - gate.s) < game.tuning.gate_clear * game.run.speed() - 0.1:
+				cleared = false
+	_check(cleared, "no obstacles within 2 s of a gate")
+	var shown_at := -1.0
+	var was_dark := false
+	while not gate.used or game.in_room():
+		if game.player.lane != lane and not game.player.is_changing_lane():
+			game.player.try_action("left" if lane < game.player.lane else "right")
+		game.step(DT)
+		if shown_at < 0.0 and gate.node.visible:
+			shown_at = (gate.s - game.run.distance) / game.run.speed()
+		was_dark = was_dark or game.in_room()
+	_check(hidden_early and absf(shown_at - 3.0) < 0.1, "gate shows up 3 s ahead (%.2f)" % shown_at)
+	if enter:
+		var slow: float = game.run.speed() / game.run.base_speed()
+		_check(was_dark and game.run.gates_entered == 1 and absf(slow - 0.6) < 0.05,
+			"through the gate: 2D room, then %.0f%% speed" % (slow * 100.0))
+		for i in int(60 * 3.1):
+			game.step(DT)
+		_check(is_equal_approx(game.run.speed(), game.run.base_speed()), "back to full speed after 3 s")
+	else:
+		_check(not was_dark and game.run.gates_entered == 0, "the other lane skips the gate")
+	game.free()
+
+
+## Waits in the side street, comes out, and is in its lane in good time.
+func _test_side_entry(kind: String) -> void:
+	var entering := func(_c: Chunk, o: Dictionary) -> bool: return o.enter != 0
+	var found := _obstacle_game(kind, entering)
+	var game: Node = found[0]
+	var o: Dictionary = found[1]
+	_check(not o.is_empty(), "some %ss come from a side street" % kind)
+	if o.is_empty():
+		game.free()
+		return
+	var off_road := absf(o.x) > 3.75 * 1.5
+	var still_waiting := true
+	var settled_at := -1.0
+	while game.run.distance < o.s:
+		game.step(DT)
+		var seconds: float = (o.s - game.run.distance) / game.run.speed()
+		if seconds > 3.5 and o.x != o.from_x:
+			still_waiting = false
+		if settled_at < 0.0 and o.x == o.target_x:
+			settled_at = seconds
+	_check(off_road and still_waiting, "%s waits in the side street (x %.1f)" % [kind, o.from_x])
+	_check(settled_at >= ObstacleTypes.ENTER_DONE - 0.05,
+		"%s is in its lane %.2f s before the player" % [kind, settled_at])
+	game.free()
+
+
+var _seed := 0
+
+
+## Every game in the test gets its own fixed seed, so a failure can be repeated.
+func _new_game(kind := "", obstacle := "") -> Node:
+	_seed += 1
+	seed(_seed * 7919 + int(OS.get_environment("TEST_SEED")))
+	var game: Node = load("res://scenes/main.tscn").instantiate()
+	# Set before the track is built, so it applies from the first chunk.
+	game.track.forced_kind = kind
+	game.track.forced_obstacle = obstacle
+	root.add_child(game)
+	game.set_physics_process(false)
+	return game
+
+
+func _check_track(game: Node) -> void:
+	for chunk: Chunk in game.track.chunks:
+		var rows := {}
+		for o in chunk.obstacles:
+			var key := Vector2(o.s, o.branch)
+			rows[key] = rows.get(key, 0) + 1
+		for s: Vector2 in rows:
+			if rows[s] > (1 if chunk.kind == "bridge" else 2):
+				_check(false, "row at %.1f blocks every lane" % s.x)
+
+
+func _check(ok: bool, text: String) -> void:
+	print(("ok   " if ok else "FAIL ") + text)
+	if not ok:
+		_failed += 1

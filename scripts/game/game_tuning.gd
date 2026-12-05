@@ -1,0 +1,58 @@
+class_name GameTuning
+extends Resource
+## Every tunable number in phase 1. Edit config/game_tuning.tres, not this file.
+
+@export_group("Speed")
+@export var start_speed := 10.0 ## m/s
+@export var speed_step := 0.15 ## m/s added every speed_step_interval
+@export var speed_step_interval := 10.0 ## s
+@export var max_speed := 28.0 ## m/s
+
+@export_group("Movement")
+@export var lane_width := 2.5
+@export var lane_change_time := 0.15
+@export var jump_height := 1.6
+@export var jump_airtime := 0.6
+@export var fast_drop_speed := 14.0
+@export var slide_duration := 0.7
+@export var input_buffer := 0.15
+@export var player_height := 1.8
+
+@export_group("Health")
+@export var hit_slow_factor := 0.85
+@export var hit_slow_time := 3.0
+@export var troll_window := 8.0
+
+@export_group("Camera")
+@export var camera_back := 6.0
+@export var camera_up := 3.5
+@export var camera_look_ahead := 10.0
+@export var camera_lag := 0.15
+
+@export_group("Track")
+@export var chunks_ahead := 6
+@export var chunks_behind := 2
+@export var origin_shift_distance := 500.0
+@export var safe_start_distance := 60.0
+@export var row_gap_seconds := 1.0
+@export var min_row_gap := 9.0
+@export var side_entry_chance := 0.6 ## barrels and carts that come out of a side street
+
+@export_group("Difficulty")
+@export var warmup_time := 30.0 ## s of difficulty 1 at the start
+@export var read_time := 15.0 ## s, difficulty <= 2
+@export var pressure_min := 35.0 ## s
+@export var pressure_max := 60.0 ## s
+@export var breather_time := 10.0 ## s, coins only
+@export var difficulty_step_time := 60.0 ## max difficulty +1 this often, up to 5
+
+@export_group("Gate")
+@export var gate_first := 180.0 ## s into the run
+@export var gate_interval_min := 180.0
+@export var gate_interval_max := 300.0
+@export var gate_show_ahead := 3.0 ## s
+@export var gate_clear := 2.0 ## s of empty track before and after a gate
+@export var gate_room_time := 2.0 ## s the placeholder text is shown
+@export var gate_fade_time := 0.5
+@export var gate_resume_speed := 0.6 ## of normal speed, after the room
+@export var gate_resume_time := 3.0 ## s to ramp back to full speed

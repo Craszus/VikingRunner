@@ -1,0 +1,416 @@
+class_name Chunk
+extends Node3D
+## One piece of track: a Path3D centre line, ground mesh, obstacles and coins.
+## Positions along the chunk are metres from its start; lanes are -1, 0, 1.
+
+const KINDS := {
+	"straight": {"length": 40.0, "turn": 0.0, "rise": 0.0},
+	"left": {"length": 40.0, "turn": 45.0, "rise": 0.0},
+	"right": {"length": 40.0, "turn": -45.0, "rise": 0.0},
+	"bridge": {"length": 50.0, "turn": 0.0, "rise": 0.0},
+	"ramp_up": {"length": 30.0, "turn": 0.0, "rise": 4.0},
+	"ramp_down": {"length": 30.0, "turn": 0.0, "rise": -4.0},
+	"split": {"length": 60.0, "turn": 0.0, "rise": 0.0},
+	"merge": {"length": 30.0, "turn": 0.0, "rise": 0.0},
+	"fork": {"length": 94.0, "turn": 0.0, "rise": 0.0},
+}
+## Merge: one lane between these offsets (8 m, under 1 s of running).
+const SINGLE_FROM := 11.0
+const SINGLE_TO := 19.0
+## Bridge: the road funnels 3 -> 2 lanes and back over this distance.
+const TAPER := 10.0
+## Fork: a shared stem where the player can still choose, then each branch swings this far sideways, then runs straight again.
+const FORK_OFFSET := 11.0
+const FORK_STEM := 24.0
+const FORK_BEND := 50.0
+## The branches can be swapped until here, where the two roads come apart.
+const FORK_COMMIT := 42.0
+## The road not taken leaves: either off to the side, or up and across ours.
+## It narrows to nothing at the end.
+const EXIT_LENGTH := 130.0
+const EXIT_SIDE_DEGREES := 75.0
+const EXIT_CROSS_DEGREES := 60.0
+const EXIT_CROSS_HEIGHT := 9.0
+const FORK_SLOPE_LENGTH := 30.0
+const FORK_STUB := 160.0
+## Split: the high route in the middle lane.
+const HIGH := 2.5
+const HIGH_FROM := 6.0
+const HIGH_TOP := 16.0
+const HIGH_END := 44.0
+const HIGH_TO := 54.0
+
+var kind := "straight"
+var length := 40.0
+var start_s := 0.0 ## run distance at the start of this chunk
+var path := Path3D.new()
+var obstacles: Array[Dictionary] = []
+var coins: Array[Dictionary] = []
+var gate := {}
+var side := -1 ## fork: the branch the centre line follows (-1 left, 1 right)
+var lean := -1.0 ## fork: eases towards side, so swapping branch never jumps
+var rise_after := 4.0 ## fork: height change of the ramp that follows
+var crosses := false ## fork: the road not taken passes over ours
+var chosen := false ## fork: the player has taken a branch
+var _stubs := {} ## fork: road drawn past each branch until the real track exists
+var _others := {} ## fork: the road shown past the branch not taken
+var _lane_width := 2.5
+var _content := Node3D.new()
+
+
+func setup(chunk_kind: String, lane_width: float) -> void:
+	kind = chunk_kind
+	length = KINDS[kind].length
+	add_child(path)
+	if kind == "fork":
+		_build_fork(lane_width)
+	else:
+		_build_ground(lane_width)
+	path.curve = _make_curve()
+	if kind == "split":
+		_build_high_route()
+	add_child(_content)
+
+
+## Transform on the centre line, in chunk space. -Z of the basis points forward.
+func local_frame(offset: float) -> Transform3D:
+	var turn := deg_to_rad(KINDS[kind].turn)
+	var u := offset / length
+	var heading := turn * u
+	var pos := Vector3(0.0, 0.0, -offset)
+	if not is_zero_approx(turn):
+		var radius := length / turn
+		pos = Vector3(-radius * (1.0 - cos(heading)), 0.0, -radius * sin(heading))
+	pos.y = KINDS[kind].rise * smoothstep(0.0, 1.0, u)
+	if kind == "fork":
+		var t := clampf((offset - FORK_STEM) / FORK_BEND, 0.0, 1.0)
+		pos.x = lean * FORK_OFFSET * smoothstep(0.0, 1.0, t)
+		heading = -atan(lean * FORK_OFFSET * 6.0 * t * (1.0 - t) / FORK_BEND)
+	return Transform3D(Basis(Vector3.UP, heading), pos)
+
+
+## Height of the walkable surface above the centre line.
+func floor_height(offset: float, lane: int) -> float:
+	if kind != "split" or lane != 0 or offset < HIGH_FROM or offset > HIGH_TO:
+		return 0.0
+	if offset < HIGH_TOP:
+		return HIGH * inverse_lerp(HIGH_FROM, HIGH_TOP, offset)
+	if offset > HIGH_END:
+		return HIGH * inverse_lerp(HIGH_TO, HIGH_END, offset)
+	return HIGH
+
+
+## Sideways position of a lane. A bridge has two lanes at half the spacing.
+func lane_x(lane: int, lane_width: float) -> float:
+	return lane * lane_width * (0.5 if kind == "bridge" else 1.0)
+
+
+## Points the fork towards a branch. Can be changed until choose().
+func aim(new_side: int, step_size: float) -> void:
+	side = new_side
+	lean = move_toward(lean, float(side), step_size)
+
+
+## Commits a fork to its current side and drops everything on the other one.
+func choose() -> void:
+	chosen = true
+	path.curve = _make_curve()
+	_stubs[side].visible = false
+	_stubs[-side].visible = false
+	_others[-side].visible = true
+	var mine := func(item: Dictionary) -> bool: return item.branch == side
+	obstacles.assign(obstacles.filter(mine))
+	coins.assign(coins.filter(mine))
+
+
+## Draws the roads past the branches to match the ramp that comes next.
+func set_ramp(rise: float, cross: bool) -> void:
+	rise_after = rise
+	crosses = cross
+	for way: int in [-1, 1]:
+		for old: Dictionary in [_stubs, _others]:
+			if old.has(way):
+				old[way].free()
+		lean = way
+		var end := local_frame(length).origin
+		_stubs[way] = _make_road(_slope(end, rise), _lane_width)
+		_others[way] = _make_exit(exit_points(way), _lane_width)
+		_others[way].visible = false
+	lean = -1.0
+
+
+## Centre line of the road not taken, from the end of branch `way`.
+func exit_points(way: int) -> Array[Vector3]:
+	var kept := lean
+	lean = way
+	var point := local_frame(length).origin
+	lean = kept
+	var points: Array[Vector3] = [point]
+	var step_length := 2.0
+	for i in int(EXIT_LENGTH / step_length):
+		var d := (i + 1) * step_length
+		var turn := smoothstep(0.0, 1.0, d / 60.0)
+		# Positive x is to the right: crossing turns back towards our branch.
+		var angle := deg_to_rad(EXIT_CROSS_DEGREES * -way if crosses else EXIT_SIDE_DEGREES * way) * turn
+		point += Vector3(sin(angle), 0.0, -cos(angle)) * step_length
+		point.y = EXIT_CROSS_HEIGHT * smoothstep(0.0, 1.0, d / 35.0) if crosses else 0.0
+		points.append(point)
+	return points
+
+
+func _make_exit(points: Array[Vector3], lane_width: float) -> Node3D:
+	var road := Node3D.new()
+	var count := points.size() - 1
+	for part: Array in [[0.0, lane_width * 3.0, 0.0, Shapes.GROUND],
+			[-lane_width * 0.5, 0.08, 0.01, Shapes.LINE], [lane_width * 0.5, 0.08, 0.01, Shapes.LINE]]:
+		var st := SurfaceTool.new()
+		st.begin(Mesh.PRIMITIVE_TRIANGLES)
+		st.set_normal(Vector3.UP)
+		var edges: Array = []
+		for i in count + 1:
+			var ahead := points[mini(i + 1, count)] - points[maxi(i - 1, 0)]
+			var right := ahead.cross(Vector3.UP).normalized()
+			var narrow := clampf((count - i) / (count * 0.35), 0.0, 1.0)
+			var centre: Vector3 = points[i] + right * float(part[0]) * narrow + Vector3(0.0, float(part[2]), 0.0)
+			var half: Vector3 = right * float(part[1]) * 0.5 * narrow
+			edges.append([centre - half, centre + half])
+		for i in count:
+			var a: Array = edges[i]
+			var b: Array = edges[i + 1]
+			for v: Vector3 in [a[0], b[0], b[1], a[0], b[1], a[1]]:
+				st.add_vertex(v)
+		var node := MeshInstance3D.new()
+		node.mesh = st.commit()
+		var material: StandardMaterial3D = Shapes.material(part[3]).duplicate()
+		material.cull_mode = BaseMaterial3D.CULL_DISABLED # seen from below too
+		node.material_override = material
+		road.add_child(node)
+	add_child(road)
+	return road
+
+
+func _slope(from: Vector3, rise: float) -> Array[Vector3]:
+	var points: Array[Vector3] = []
+	for k in 9:
+		var u := k / 8.0
+		points.append(from + Vector3(0.0, rise * smoothstep(0.0, 1.0, u), -FORK_SLOPE_LENGTH * u))
+	points.append(from + Vector3(0.0, rise, -FORK_STUB))
+	return points
+
+
+func frame_at(offset: float) -> Transform3D:
+	return transform * local_frame(offset)
+
+
+func end_transform() -> Transform3D:
+	return frame_at(length)
+
+
+## Rolls a barrel `distance` metres towards the player.
+func roll(o: Dictionary, distance: float) -> void:
+	o.s -= distance
+	var node: Node3D = o.node
+	node.transform = local_frame(o.s - start_s).translated_local(Vector3(o.x, 0.0, 0.0))
+	node.get_child(0).rotation.x += distance / ObstacleTypes.ROLL_RADIUS
+
+
+## Placeholder 2D gate in one lane: {s, lane, x, node, used}.
+func add_gate(offset: float, lane: int, lane_width: float) -> void:
+	var x := lane_x(lane, lane_width)
+	var node := ObstacleTypes.build("gate")
+	node.transform = local_frame(offset).translated_local(Vector3(x, 0.0, 0.0))
+	node.visible = false
+	_content.add_child(node)
+	gate = {"s": start_s + offset, "lane": lane, "x": x, "node": node, "used": false}
+
+
+func remove_obstacles(matching: Callable) -> void:
+	for o in obstacles.filter(matching):
+		o.node.queue_free()
+		obstacles.erase(o)
+
+
+func clear_content() -> void:
+	gate = {}
+	obstacles.clear()
+	coins.clear()
+	chosen = false
+	side = -1
+	lean = -1.0
+	for child in _content.get_children():
+		_content.remove_child(child)
+		child.queue_free()
+
+
+func add_obstacle(obstacle_kind: String, offset: float, lane: int, lane_width: float) -> Dictionary:
+	var node := ObstacleTypes.build(obstacle_kind)
+	var x := lane_x(lane, lane_width)
+	node.transform = local_frame(offset).translated_local(Vector3(x, 0.0, 0.0))
+	_content.add_child(node)
+	var o := {"kind": obstacle_kind, "s": start_s + offset, "lane": lane, "x": x, "hit": false, "branch": side,
+		"node": node, "rolling": false, "warned": false, "enter": 0, "target_x": x, "from_x": x}
+	obstacles.append(o)
+	return o
+
+
+## Moves an obstacle into a side street on side `from` (-1 left, 1 right).
+## slide_in() later brings it out into its lane.
+func enter_from_side(o: Dictionary, from: int, lane_width: float) -> void:
+	var offset: float = o.s - start_s
+	o.enter = from
+	o.from_x = from * (lane_width * 1.5 + 4.0)
+	o.x = o.from_x
+	if o.kind == "barrel":
+		o.node.queue_free()
+		o.node = ObstacleTypes.build("barrel_lying")
+		_content.add_child(o.node)
+	_place_entering(o)
+	_add_street(offset, from, lane_width)
+
+
+func slide_in(o: Dictionary, distance: float) -> void:
+	var before: float = o.x
+	o.x = move_toward(o.x, o.target_x, distance)
+	if o.kind == "barrel":
+		o.node.get_child(0).rotation.z -= (o.x - before) / ObstacleTypes.ROLL_RADIUS
+	_place_entering(o)
+
+
+func _place_entering(o: Dictionary) -> void:
+	var node: Node3D = o.node
+	node.transform = local_frame(o.s - start_s).translated_local(Vector3(o.x, 0.0, 0.0))
+	if o.kind == "cart":
+		# Comes out sideways and turns into the lane as it arrives.
+		var left: float = absf(o.x - o.target_x) / absf(o.from_x - o.target_x)
+		node.rotate_object_local(Vector3.UP, -o.enter * PI * 0.5 * smoothstep(0.0, 1.0, left))
+
+
+## A short street off the side of the road, with a house on each corner.
+func _add_street(offset: float, from: int, lane_width: float) -> void:
+	var frame := local_frame(offset)
+	var edge := lane_width * 1.5
+	var street_width := 4.5
+	var street_length := 18.0
+	var road := Shapes.box(Vector3(street_length, 0.02, street_width), Shapes.GROUND)
+	road.transform = frame.translated_local(Vector3(from * (edge + street_length * 0.5), -0.011, 0.0))
+	_content.add_child(road)
+	for z: float in [-1.0, 1.0]:
+		var height := 4.0 + fmod(absf(offset * 7.3 + z * 3.1), 3.0)
+		var house := Shapes.box(Vector3(7.0, height, 4.0), Shapes.HOUSE)
+		var at := Vector3(from * (edge + 1.0 + 3.5), height * 0.5, z * (street_width * 0.5 + 2.2))
+		house.transform = frame.translated_local(at)
+		_content.add_child(house)
+		var roof := Shapes.box(Vector3(7.4, 0.4, 4.4), Shapes.ROOF)
+		roof.transform = frame.translated_local(at + Vector3(0.0, height * 0.5 + 0.2, 0.0))
+		_content.add_child(roof)
+
+
+func add_coin(offset: float, lane: int, lane_width: float, lift := 0.0) -> void:
+	var node := Shapes.cylinder(0.3, 0.08, Shapes.COIN)
+	var x := lane_x(lane, lane_width)
+	var y := floor_height(offset, lane) + lift
+	node.transform = local_frame(offset).translated_local(Vector3(x, y + 0.8, 0.0))
+	node.rotate_object_local(Vector3.RIGHT, PI / 2.0)
+	_content.add_child(node)
+	coins.append({"s": start_s + offset, "x": x, "y": y, "node": node, "taken": false, "branch": side})
+
+
+func _make_curve() -> Curve3D:
+	var curve := Curve3D.new()
+	for i in 21:
+		curve.add_point(local_frame(length * i / 20).origin)
+	return curve
+
+
+func _width_at(offset: float, lane_width: float) -> float:
+	if kind == "bridge":
+		return lerpf(lane_width * 3.0, lane_width * 2.0, _bridge_blend(offset))
+	if kind == "merge":
+		var open := maxf(SINGLE_FROM - offset, offset - SINGLE_TO) / 6.0
+		return lerpf(lane_width, lane_width * 3.0, clampf(open, 0.0, 1.0))
+	return lane_width * 3.0
+
+
+func _build_ground(lane_width: float) -> void:
+	var full := func(o: float) -> float: return _width_at(o, lane_width)
+	_add_strip(func(_o: float) -> float: return 0.0, full, 0.0, Shapes.GROUND)
+	var line := func(_o: float) -> float: return 0.08
+	if kind != "merge":
+		for side: float in [-1.0, 1.0]:
+			# On a bridge the two lane lines run together into one.
+			var x := func(o: float) -> float:
+				var blend := _bridge_blend(o) if kind == "bridge" else 0.0
+				return side * lane_width * 0.5 * (1.0 - blend)
+			_add_strip(x, line, 0.01, Shapes.LINE)
+	# A cross bar at every chunk start makes speed readable on flat colours.
+	var bar := Shapes.box(Vector3(_width_at(0.0, lane_width), 0.02, 0.4), Shapes.LINE)
+	bar.position = Vector3(0.0, 0.01, -0.2)
+	add_child(bar)
+
+
+## Draws both branches. set_ramp() adds the road past them.
+func _build_fork(lane_width: float) -> void:
+	_lane_width = lane_width
+	for branch: int in [-1, 1]:
+		lean = branch
+		_build_ground(lane_width)
+	lean = -1.0
+
+
+## Plain road (ground and lane lines) through the points, without gameplay.
+func _make_road(points: Array, lane_width: float) -> Node3D:
+	var road := Node3D.new()
+	for i in points.size() - 1:
+		var a: Vector3 = points[i]
+		var b: Vector3 = points[i + 1]
+		var basis := Basis.looking_at(b - a)
+		for part: Array in [[0.0, lane_width * 3.0, 0.0, Shapes.GROUND],
+				[-lane_width * 0.5, 0.08, 0.01, Shapes.LINE], [lane_width * 0.5, 0.08, 0.01, Shapes.LINE]]:
+			var strip := Shapes.box(Vector3(part[1], 0.02, a.distance_to(b)), part[3])
+			var offset := Vector3(part[0], part[2] - 0.011, 0.0)
+			strip.transform = Transform3D(basis, (a + b) * 0.5 + offset)
+			road.add_child(strip)
+	add_child(road)
+	return road
+
+
+## 0 at the bridge ends (3 lanes wide), 1 on the narrow part.
+func _bridge_blend(offset: float) -> float:
+	return clampf(minf(offset, length - offset) / TAPER, 0.0, 1.0)
+
+
+func _build_high_route() -> void:
+	var points: Array[float] = [HIGH_FROM, HIGH_TOP, HIGH_END, HIGH_TO]
+	for i in 3:
+		var a := Vector3(0.0, floor_height(points[i], 0), -points[i])
+		var b := Vector3(0.0, floor_height(points[i + 1], 0), -points[i + 1])
+		var slab := Shapes.box(Vector3(2.3, 0.3, a.distance_to(b)), Shapes.LINE)
+		slab.transform = Transform3D(Basis.looking_at(b - a), (a + b) * 0.5 - Vector3(0.0, 0.15, 0.0))
+		add_child(slab)
+
+
+func _add_strip(center_x: Callable, width: Callable, y: float, color: Color) -> void:
+	var st := SurfaceTool.new()
+	st.begin(Mesh.PRIMITIVE_TRIANGLES)
+	st.set_normal(Vector3.UP)
+	var steps := int(length)
+	for i in steps:
+		var oa := length * i / steps
+		var ob := length * (i + 1) / steps
+		var a := local_frame(oa)
+		var b := local_frame(ob)
+		var wa: float = width.call(oa)
+		var wb: float = width.call(ob)
+		var ca: float = center_x.call(oa)
+		var cb: float = center_x.call(ob)
+		var al := a * Vector3(ca - wa * 0.5, y, 0.0)
+		var ar := a * Vector3(ca + wa * 0.5, y, 0.0)
+		var bl := b * Vector3(cb - wb * 0.5, y, 0.0)
+		var br := b * Vector3(cb + wb * 0.5, y, 0.0)
+		# Clockwise seen from above = front face in Godot.
+		for v: Vector3 in [al, bl, br, al, br, ar]:
+			st.add_vertex(v)
+	var node := MeshInstance3D.new()
+	node.mesh = st.commit()
+	node.material_override = Shapes.material(color)
+	add_child(node)

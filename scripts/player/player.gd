@@ -1,0 +1,155 @@
+class_name Player
+extends Node3D
+## Movement is computed in track space (distance, lateral offset, height).
+
+var tuning: GameTuning
+var lane := 0
+var previous_lane := 0
+var last_steer := -1 ## direction of the latest left/right press
+var lateral := 0.0
+var height := 0.0
+var slide_left := 0.0
+var jump_time := -1.0 ## seconds since take-off, -1 on the ground
+var floor_y := 0.0
+var layout := "full" ## "full", "narrow" or "single", see Track.layout_at
+var fell_off := false
+var can_fall := false ## true while actually on a bridge
+var _jump_base := 0.0
+var _drop_velocity := 0.0 ## falling off the high route
+var _move_time := 0.15
+var _fall_speed := 0.0 ## > 0 while fast dropping
+var _lane_from := 0.0
+var _lane_t := 1.0
+var _body: MeshInstance3D
+var _head: MeshInstance3D
+
+
+func setup(game_tuning: GameTuning) -> void:
+	tuning = game_tuning
+	_body = MeshInstance3D.new()
+	var capsule := CapsuleMesh.new()
+	capsule.radius = 0.4
+	capsule.height = tuning.player_height
+	capsule.material = Shapes.material(Shapes.PLAYER)
+	_body.mesh = capsule
+	add_child(_body)
+	_head = Shapes.box(Vector3(0.35, 0.25, 0.5), Shapes.PLAYER.lightened(0.4))
+	add_child(_head)
+	_update_visual()
+
+
+func is_changing_lane() -> bool:
+	return _lane_t < 1.0
+
+
+func body_height() -> float:
+	return tuning.player_height * (0.5 if slide_left > 0.0 else 1.0)
+
+
+## Returns false if the action cannot happen yet, so it stays buffered.
+## Returns false if the action cannot happen yet, so it stays buffered.
+func try_action(action: String) -> bool:
+	match action:
+		"left", "right":
+			_steer(-1 if action == "left" else 1)
+			return true
+		"jump":
+			if jump_time >= 0.0 or height - floor_y > 0.3:
+				return false
+			slide_left = 0.0
+			jump_time = 0.0
+			_jump_base = height
+			_fall_speed = 0.0
+			return true
+		"slide":
+			if jump_time >= 0.0:
+				_fall_speed = tuning.fast_drop_speed
+				return true
+			slide_left = tuning.slide_duration
+			return true
+	return true
+
+
+func lane_x(target: int) -> float:
+	return target * tuning.lane_width * (0.5 if layout == "narrow" else 1.0)
+
+
+## Moves the player smoothly out of lanes that no longer exist.
+func set_layout(new_layout: String) -> void:
+	if new_layout == layout:
+		return
+	layout = new_layout
+	var target := lane
+	if layout == "single":
+		target = 0
+	elif layout == "narrow" and lane == 0:
+		target = previous_lane if previous_lane != 0 else -1
+	_move_to_lane(target, 0.35)
+
+
+func bounce_back() -> void:
+	_move_to_lane(previous_lane)
+
+
+func step(delta: float, floor_height := 0.0) -> void:
+	floor_y = floor_height
+	if _lane_t < 1.0:
+		_lane_t = minf(_lane_t + delta / _move_time, 1.0)
+		lateral = lerpf(_lane_from, lane_x(lane), smoothstep(0.0, 1.0, _lane_t))
+	slide_left = maxf(slide_left - delta, 0.0)
+	if jump_time >= 0.0:
+		jump_time += delta
+		var u := jump_time / tuning.jump_airtime
+		if _fall_speed > 0.0:
+			height -= _fall_speed * delta
+		else:
+			height = _jump_base + 4.0 * tuning.jump_height * u * (1.0 - u)
+		if (_fall_speed > 0.0 or u > 0.5) and height <= floor_y + 0.001:
+			if _fall_speed > 0.0:
+				slide_left = tuning.slide_duration
+			_land()
+	elif height > floor_y + 0.05:
+		_drop_velocity += 30.0 * delta
+		height = maxf(floor_y, height - _drop_velocity * delta)
+	else:
+		height = floor_y
+		_drop_velocity = 0.0
+	_update_visual()
+
+
+func _land() -> void:
+	height = floor_y
+	jump_time = -1.0
+	_fall_speed = 0.0
+
+
+func _steer(direction: int) -> void:
+	last_steer = direction
+	if layout == "single":
+		return
+	var target := lane + direction
+	if layout == "narrow":
+		# Two lanes (-1 and 1); steering outwards leaves the bridge.
+		target = direction
+		if lane == direction:
+			if can_fall:
+				fell_off = true
+			return
+	if absi(target) <= 1 and target != lane:
+		_move_to_lane(target)
+
+
+func _move_to_lane(target: int, duration := -1.0) -> void:
+	_move_time = duration if duration > 0.0 else tuning.lane_change_time
+	if target != lane:
+		previous_lane = lane
+	lane = target
+	_lane_from = lateral
+	_lane_t = 0.0
+
+
+func _update_visual() -> void:
+	var h := body_height()
+	_body.scale.y = h / tuning.player_height
+	_body.position = Vector3(lateral, height + h * 0.5, 0.0)
+	_head.position = Vector3(lateral, height + h - 0.1, -0.3)
