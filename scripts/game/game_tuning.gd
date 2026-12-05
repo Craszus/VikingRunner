@@ -36,6 +36,7 @@ extends Resource
 @export var safe_start_distance := 60.0
 @export var row_gap_seconds := 1.0
 @export var min_row_gap := 9.0
+@export var curve_clear := 1.0 ## s without obstacles at the start of a curve
 @export var side_entry_chance := 0.6 ## barrels and carts that come out of a side street
 
 @export_group("Difficulty")
@@ -43,7 +44,7 @@ extends Resource
 @export var read_time := 15.0 ## s, difficulty <= 2
 @export var pressure_min := 35.0 ## s
 @export var pressure_max := 60.0 ## s
-@export var breather_time := 10.0 ## s, coins only
+@export var breather_time := 6.0 ## s, coins only
 @export var difficulty_step_time := 60.0 ## max difficulty +1 this often, up to 5
 
 @export_group("Gate")

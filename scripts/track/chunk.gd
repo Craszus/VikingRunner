@@ -62,6 +62,7 @@ var crosses := false ## fork: the road not taken passes over ours
 var chosen := false ## fork: the player has taken a branch
 var _stubs := {} ## fork: road drawn past each branch until the real track exists
 var _others := {} ## fork: the road shown past the branch not taken
+var _road_cache := {} ## fork: every stub and exit road built so far
 var high_lane := 0 ## split: the lane with the high route
 var gap_drift := 2.0 ## gap: extra sideways distance of the lane that splits off
 var gap_height := 0.0 ## gap: and its height above the road
@@ -171,11 +172,11 @@ func set_gap(drift_amount: float, height: float, in_from: float, hole_list: Arra
 	var lift := func(o: float) -> float: return floor_height(o, out)
 	var start := 0.0
 	for hole in holes:
-		_add_strip(outer, width, 0.0, Shapes.GROUND, start, hole.x, lift, _content)
+		_add_strip(outer, width, 0.0, Shapes.GROUND, start, hole.x, lift, _content, 2.0)
 		for edge: float in [hole.x - 0.3, hole.y]:
 			_add_strip(outer, width, 0.012, Shapes.HOLE_EDGE, edge, edge + 0.3, lift, _content)
 		start = hole.y
-	_add_strip(outer, width, 0.0, Shapes.GROUND, start, length, lift, _content)
+	_add_strip(outer, width, 0.0, Shapes.GROUND, start, length, lift, _content, 2.0)
 	var post_at := GAP_OUT_FROM
 	while post_at < length:
 		var h := floor_height(post_at, out)
@@ -225,23 +226,31 @@ func choose() -> void:
 	_stubs[side].visible = false
 	_stubs[-side].visible = false
 	_others[-side].visible = true
-	var mine := func(item: Dictionary) -> bool: return item.branch == side
+	# Branch 0 is the shared stem before the roads part.
+	var mine := func(item: Dictionary) -> bool: return item.branch == side or item.branch == 0
 	obstacles.assign(obstacles.filter(mine))
 	coins.assign(coins.filter(mine))
 
 
 ## Draws the roads past the branches to match the ramp that comes next.
+## Each variant is built once and kept with the pooled chunk, so reusing a
+## fork never builds road in the middle of a run.
 func set_ramp(rise: float, cross: bool) -> void:
 	rise_after = rise
 	crosses = cross
+	for road: Node3D in _road_cache.values():
+		road.visible = false
 	for way: int in [-1, 1]:
-		for old: Dictionary in [_stubs, _others]:
-			if old.has(way):
-				old[way].free()
-		lean = way
-		var end := local_frame(length).origin
-		_stubs[way] = _make_road(_slope(end, rise), _lane_width)
-		_others[way] = _make_exit(exit_points(way), _lane_width)
+		var stub_key := "stub %d %d" % [rise, way]
+		var exit_key := "exit %s %d" % [cross, way]
+		if not _road_cache.has(stub_key):
+			lean = way
+			_road_cache[stub_key] = _make_road(_slope(local_frame(length).origin, rise), _lane_width)
+		if not _road_cache.has(exit_key):
+			_road_cache[exit_key] = _make_exit(exit_points(way), _lane_width)
+		_stubs[way] = _road_cache[stub_key]
+		_others[way] = _road_cache[exit_key]
+		_stubs[way].visible = true
 		_others[way].visible = false
 	lean = -1.0
 
@@ -288,9 +297,7 @@ func _make_exit(points: Array[Vector3], lane_width: float) -> Node3D:
 				st.add_vertex(v)
 		var node := MeshInstance3D.new()
 		node.mesh = st.commit()
-		var material: StandardMaterial3D = Shapes.material(part[3]).duplicate()
-		material.cull_mode = BaseMaterial3D.CULL_DISABLED # seen from below too
-		node.material_override = material
+		node.material_override = Shapes.two_sided(part[3]) # seen from below too
 		road.add_child(node)
 	add_child(road)
 	return road
@@ -508,13 +515,13 @@ func _bridge_blend(offset: float) -> float:
 
 
 func _add_strip(center_x: Callable, width: Callable, y: float, color: Color,
-		from := 0.0, to := -1.0, lift := Callable(), parent: Node = null) -> void:
+		from := 0.0, to := -1.0, lift := Callable(), parent: Node = null, step := 1.0) -> void:
 	if to < 0.0:
 		to = length
 	var st := SurfaceTool.new()
 	st.begin(Mesh.PRIMITIVE_TRIANGLES)
 	st.set_normal(Vector3.UP)
-	var steps := maxi(1, int(to - from))
+	var steps := maxi(1, int((to - from) / step))
 	for i in steps:
 		var oa := lerpf(from, to, float(i) / steps)
 		var ob := lerpf(from, to, float(i + 1) / steps)
@@ -535,10 +542,6 @@ func _add_strip(center_x: Callable, width: Callable, y: float, color: Color,
 			st.add_vertex(v)
 	var node := MeshInstance3D.new()
 	node.mesh = st.commit()
-	node.material_override = Shapes.material(color)
-	if lift.is_valid():
-		# Raised road is seen from below and the side too.
-		var material: StandardMaterial3D = Shapes.material(color).duplicate()
-		material.cull_mode = BaseMaterial3D.CULL_DISABLED
-		node.material_override = material
+	# Raised road is seen from below and the side too.
+	node.material_override = Shapes.two_sided(color) if lift.is_valid() else Shapes.material(color)
 	(parent if parent != null else self).add_child(node)

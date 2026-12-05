@@ -50,9 +50,23 @@ func setup(game_tuning: GameTuning, seed_value: int) -> void:
 	for layout in load_layouts():
 		for kind in layout.chunk_kinds:
 			layouts[kind].append(layout)
+	_prebuild()
 	if layouts.straight.is_empty():
 		push_error("No chunk layouts in " + LAYOUT_DIR)
 	update(0.0, tuning.start_speed)
+
+
+## Builds one chunk of every kind (and every road a fork can show) before
+## the run starts, so none has to be built while running.
+func _prebuild() -> void:
+	for kind: String in Chunk.KINDS:
+		var chunk := Chunk.new()
+		chunk.setup(kind, tuning.lane_width)
+		if kind == "fork":
+			for rise: float in [4.0, -4.0]:
+				for cross: bool in [false, true]:
+					chunk.set_ramp(rise, cross)
+		_pool[kind].append(chunk)
 
 
 ## Every layout in config/chunk_layouts.
@@ -74,9 +88,15 @@ func update(player_s: float, speed: float) -> void:
 		remove_child(old)
 		_pool[old.kind].append(old)
 	# Nothing can be built past a fork until the player has picked a branch.
+	# One chunk per tick at most, so the work never piles up into one frame,
+	# unless the road ahead is about to run out.
+	var spawned := 0
 	while not _fork_pending() and (
 			chunks.is_empty() or chunks.size() - 1 - _index_of(player_s) < tuning.chunks_ahead):
+		if spawned > 0 and chunks.size() - 1 - _index_of(player_s) >= 2:
+			break
 		_spawn(speed)
+		spawned += 1
 
 
 func frame_at(s: float) -> Transform3D:
@@ -174,7 +194,9 @@ func layout_at(s: float, speed: float) -> String:
 	var lead := speed * MOVE_LEAD
 	for chunk in nearby_chunks(s + lead):
 		var offset := s - chunk.start_s
-		if chunk.kind == "bridge" and offset >= -lead and offset < chunk.length:
+		# Three lanes again where the road starts to widen at the far end, so
+		# steering to the middle there reaches the middle lane.
+		if chunk.kind == "bridge" and offset >= -lead and offset < chunk.length - Chunk.TAPER:
 			return "narrow"
 		if chunk.kind == "merge" and offset >= Chunk.SINGLE_FROM - lead and offset < Chunk.SINGLE_TO:
 			return "single"
@@ -270,8 +292,8 @@ func _fill(chunk: Chunk, speed: float) -> void:
 		_next_row_s = end_s + gap
 		return
 	if chunk.kind == "left" or chunk.kind == "right":
-		# No obstacles in the first 2 s of a curve.
-		_next_row_s = maxf(_next_row_s, chunk.start_s + speed * 2.0)
+		# A moment without obstacles as a curve starts.
+		_next_row_s = maxf(_next_row_s, chunk.start_s + speed * tuning.curve_clear)
 	elif chunk.kind == "bridge":
 		_next_row_s = maxf(_next_row_s, chunk.start_s + speed)
 	elif chunk.kind == "split":
@@ -314,6 +336,16 @@ func _fill_fork(chunk: Chunk, gap: float, speed: float) -> void:
 	chunk.set_ramp(Chunk.KINDS[_plan[0]].rise, rng.randf() < 0.5)
 	var rich := -1 if rng.randf() < 0.5 else 1
 	var time := _time_at(chunk.start_s, speed)
+	# The shared stem: single jump or slide obstacles, so no lane (and no
+	# branch) is ever forced. Branch 0 stays whichever branch is taken.
+	if director.range_at(time).x > 0:
+		chunk.side = 0
+		chunk.lean = 0.0
+		var stem := 8.0
+		while stem < Chunk.FORK_STEM - 2.0:
+			var lane := rng.randi_range(-1, 1)
+			_place(chunk, ["barrel", "hurdle", "rope"][rng.randi_range(0, 2)], stem, lane)
+			stem += maxf(gap, 10.0)
 	for branch: int in [-1, 1]:
 		chunk.side = branch
 		chunk.lean = branch

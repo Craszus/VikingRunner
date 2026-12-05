@@ -5,7 +5,7 @@ extends Resource
 ## two (the high route and the lane that splits off get no obstacles). The lane
 ## columns are shuffled each time a layout is used.
 ## A number after a space spaces that row further from the next one
-## (1.0 = one row gap of running, the default is 1.25).
+## (1.0 = one row gap of running, the default).
 ##   .  empty                 $  empty, with a line of coins
 ##   b  barrel   h  hurdle    j  barrel or hurdle
 ##   r  rope     c  crates    k  cart (ramp)   w  cart (wall)
@@ -20,7 +20,7 @@ const CELLS := {
 	"?": ["barrel", "hurdle", "rope", "crates", "cart", "wall_cart", "rolling"],
 }
 const OPEN := ".$"
-const DEFAULT_SPACING := 1.25
+const DEFAULT_SPACING := 1.0
 ## Same-lane obstacles must be at least this many row gaps apart (0.8 s).
 const MIN_SPACING := 0.8
 

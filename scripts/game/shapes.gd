@@ -18,6 +18,7 @@ const HOLE_EDGE := Color(0.15, 0.15, 0.17)
 static var _materials := {}
 static var _meshes := {}
 static var _glows := {}
+static var _two_sided := {}
 
 
 static func material(color: Color) -> StandardMaterial3D:
@@ -42,6 +43,15 @@ static func glow(color: Color, alpha: float) -> StandardMaterial3D:
 			m.cull_mode = BaseMaterial3D.CULL_DISABLED
 		_glows[key] = m
 	return _glows[key]
+
+
+## Like material(), but drawn from both sides (road seen from below).
+static func two_sided(color: Color) -> StandardMaterial3D:
+	if not _two_sided.has(color):
+		var m: StandardMaterial3D = material(color).duplicate()
+		m.cull_mode = BaseMaterial3D.CULL_DISABLED
+		_two_sided[color] = m
+	return _two_sided[color]
 
 
 static func box(size: Vector3, color: Color) -> MeshInstance3D:

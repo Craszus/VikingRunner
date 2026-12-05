@@ -200,6 +200,18 @@ func _test_track_types() -> void:
 	_check(game.run.over, "steering off the bridge ends the run")
 	game.free()
 
+	# Where the road widens again, steering in reaches the middle lane.
+	game = _run_to("bridge", 12.0)
+	var bridge: Chunk = game.track.chunk_at(game.run.distance)
+	var outer: int = game.player.lane
+	while game.run.distance < bridge.start_s + bridge.length - Chunk.TAPER + 0.5:
+		game.step(DT)
+	game.player.try_action("right" if outer < 0 else "left")
+	for i in 20:
+		game.step(DT)
+	_check(game.player.lane == 0, "steering in at the bridge end reaches the middle (lane %d)" % game.player.lane)
+	game.free()
+
 	game = _run_to("merge", 15.0, 1)
 	_check(game.player.layout == "single" and absf(game.player.lateral) < 0.05, "merge forces the middle")
 	game.player.try_action("left")
@@ -260,10 +272,17 @@ func _obstacle_game(kind: String, accept := func(_c: Chunk, _o: Dictionary) -> b
 	var game: Node = _new_game("straight", kind)
 	game.run.invincible = true
 	var best: Dictionary = {}
-	for chunk: Chunk in game.track.chunks:
-		for o in chunk.obstacles:
-			if o.kind == kind and accept.call(chunk, o) and (best.is_empty() or o.s < best.s):
-				best = o
+	# Run on until a matching obstacle at least 40 m ahead has been built.
+	for attempt in 200:
+		for chunk: Chunk in game.track.chunks:
+			for o in chunk.obstacles:
+				if o.kind == kind and o.s > game.run.distance + 40.0 and accept.call(chunk, o) \
+						and (best.is_empty() or o.s < best.s):
+					best = o
+		if not best.is_empty():
+			break
+		for i in 30:
+			game.step(DT)
 	var lane: int = lane_of.call(best)
 	while game.player.lane != lane:
 		game.player.try_action("left" if lane < game.player.lane else "right")

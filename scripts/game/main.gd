@@ -49,9 +49,29 @@ func _ready() -> void:
 	hud.restart_pressed.connect(restart)
 	debug_panel.setup(self)
 	add_child(debug_panel)
+	_warm_up_shaders()
 	_camera_frame = track.frame_at(0.0)
 	_place(0.0)
 	reset_physics_interpolation()
+
+
+## Draws one of everything for a few frames, too small to see, so the GPU
+## prepares every shader at the start and not the first time one shows up.
+func _warm_up_shaders() -> void:
+	var warm := Node3D.new()
+	warm.position = Vector3(0.0, 0.0, -2.0)
+	warm.scale = Vector3.ONE * 0.002
+	camera.add_child(warm)
+	var kinds: Array = ObstacleTypes.DATA.keys() + ["gate", "barrel_lying"]
+	for kind: String in kinds:
+		warm.add_child(ObstacleTypes.build(kind))
+	for color: Color in [Shapes.GROUND, Shapes.LINE, Shapes.HOLE_EDGE, Shapes.HOUSE, Shapes.ROOF]:
+		var two := Shapes.box(Vector3.ONE, color)
+		two.material_override = Shapes.two_sided(color)
+		warm.add_child(two)
+		warm.add_child(Shapes.box(Vector3.ONE, color))
+	warm.add_child(Shapes.cylinder(0.3, 0.08, Shapes.COIN))
+	get_tree().create_timer(0.3).timeout.connect(warm.queue_free)
 
 
 func restart() -> void:
