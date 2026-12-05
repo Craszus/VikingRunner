@@ -99,7 +99,8 @@ func step(delta: float) -> void:
 	player.step(delta, floor_y)
 	# The hole in the lane that split off: no ground under your feet.
 	var now := track.chunk_at(run.distance)
-	if now.in_hole(run.distance - now.start_s, player.lane) and player.height < 0.05 			and not player.is_changing_lane():
+	if now.in_hole(run.distance - now.start_s, player.lane) and player.jump_time < 0.0 \
+			and player.height <= floor_y + 0.05 and not player.is_changing_lane():
 		run.fall()
 	_check_collisions(old_s)
 	_check_gates(old_s)
@@ -115,17 +116,18 @@ func _check_collisions(old_s: float) -> void:
 	for chunk in track.nearby_chunks(run.distance):
 		for o in chunk.obstacles:
 			var data: Dictionary = ObstacleTypes.DATA[o.kind]
-			var reach: float = data.depth * 0.5 + PLAYER_HALF_DEPTH
+			var reach: float = o.get("depth", data.depth) * 0.5 + PLAYER_HALF_DEPTH
 			if o.hit or run.distance < o.s - reach or old_s > o.s + reach:
 				continue
 			if absf(player.lateral - o.x) > 1.3:
 				continue
-			if top <= data.y_min or bottom >= data.y_max:
+			# Heights are from the surface the obstacle stands on.
+			if top - o.base <= data.y_min or bottom - o.base >= data.y_max:
 				continue
-			if o.kind == "cart":
+			if o.kind == "cart" and o.enter == 0:
 				# The ramp leads onto the roof, and side contact is handled
 				# with the floor height in step().
-				if player.is_changing_lane() or bottom >= data.y_max - 0.6:
+				if player.is_changing_lane() or bottom - o.base >= data.y_max - 0.6:
 					continue
 			o.hit = true
 			# Already alongside the obstacle before this tick = hit from the side.

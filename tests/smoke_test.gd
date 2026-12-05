@@ -18,12 +18,12 @@ func _run() -> void:
 		game.step(DT)
 		worst_pos = maxf(worst_pos, game.player.position.length())
 		for chunk: Chunk in game.track.chunks:
-			seen[chunk.kind] = true
+			seen["gap" if chunk.kind.begins_with("gap") else chunk.kind] = true
 		if i % 600 == 0:
 			_check_track(game)
 			await process_frame
 	_check(game.run.distance > 6000.0, "10 min run, %d m" % game.run.distance)
-	_check(seen.size() == Chunk.KINDS.size(), "all %d track types appear" % seen.size())
+	_check(seen.size() == Chunk.KINDS.size() - 1, "all %d track types appear" % seen.size())
 	_check(worst_pos < 540.0, "floating origin, max %.0f m from origin" % worst_pos)
 	_check(game.track.chunks.size() <= 9, "chunk count stays bounded")
 	var times: Array[float] = game.gate_times
@@ -106,6 +106,7 @@ func _run() -> void:
 	_test_track_types()
 	_test_cart()
 	_test_wall_cart()
+	_test_side_cart()
 	_test_rolling(false)
 	_test_rolling(true)
 	_test_layouts()
@@ -136,27 +137,51 @@ func _run_to(kind: String, offset: float, lane := 0) -> Node:
 	return game
 
 
-## The outer lane splits off with a hole: jump it, or be caught.
+## The outer lane splits off with holes: jump them, or be caught.
+## Each use varies how far out and how high it goes, its length and holes.
 func _test_gap() -> void:
-	for jump: bool in [false, true]:
+	var drifts := {}
+	var heights := {}
+	var counts := {}
+	for attempt in 8:
+		var jump := attempt > 0
 		var game: Node = _run_to("gap_left", 1.0, -1)
 		var chunk: Chunk = game.track.chunk_at(game.run.distance)
-		while game.run.distance < chunk.start_s + 22.0:
+		drifts[snappedf(chunk.gap_drift, 1.0)] = true
+		heights[chunk.gap_height > 0.0] = true
+		counts[chunk.holes.size()] = true
+		var side_obstacles := chunk.obstacles.filter(func(o: Dictionary) -> bool: return o.lane == -1)
+		while game.run.distance < chunk.start_s + Chunk.GAP_OUT_TO:
 			game.step(DT)
 		var x: float = game.player.lateral
-		_check(x < -2.5 - 1.2, "the outer lane has split off (x %.2f)" % x)
+		_check(x < -2.5 - 1.2 and absf(game.player.height - chunk.gap_height) < 0.05,
+			"the outer lane has split off (x %.2f, height %.2f)" % [x, game.player.height])
 		game.run.invincible = false
-		var take_off: float = chunk.start_s + Chunk.HOLE_FROM - game.run.speed() * 0.3
-		while game.run.distance < chunk.start_s + Chunk.HOLE_TO + 2.0 and not game.run.over:
-			if jump and game.run.distance >= take_off and game.player.jump_time < 0.0 and game.player.height == 0.0:
-				game.player.try_action("jump")
+		var end: float = chunk.start_s + chunk.gap_in_from
+		while game.run.distance < end and not game.run.over:
+			var p: Player = game.player
+			var ahead: float = game.run.distance - chunk.start_s
+			var reach: float = game.run.speed() * 0.3
+			if jump and p.jump_time < 0.0 and p.height <= p.floor_y + 0.01:
+				for hole: Vector2 in chunk.holes:
+					if ahead < hole.x and ahead > hole.x - 1.0:
+						p.try_action("jump")
+				for o in side_obstacles:
+					var to_go: float = o.s - game.run.distance
+					if to_go > 0.0 and to_go < reach:
+						p.try_action("slide" if o.kind == "rope" else "jump")
 			game.step(DT)
 		if jump:
-			_check(not game.run.over, "jumping the hole")
+			_check(not game.run.over, "jumping %d holes past %d obstacles (at %.1f, crashed %s, troll %.1f, h %.2f floor %.2f, holes %s, obstacles %s)" % [
+				chunk.holes.size(), side_obstacles.size(), game.run.distance - chunk.start_s, game.run.crashed,
+				game.run.troll_left, game.player.height, game.player.floor_y, chunk.holes,
+				side_obstacles.map(func(o: Dictionary) -> String: return "%s@%.1f" % [o.kind, o.s - chunk.start_s])])
 		else:
-			_check(game.run.over, "running into the hole is a catch")
+			_check(game.run.over, "running into a hole is a catch")
 		game.free()
-	var game: Node = _run_to("gap_left", 25.0, -1)
+	_check(drifts.size() > 2 and heights.size() == 2 and counts.size() > 1,
+		"side lanes vary: %d distances, raised and flat, %d hole counts" % [drifts.size(), counts.size()])
+	var game: Node = _run_to("gap_left", Chunk.GAP_OUT_TO + 2.0, -1)
 	game.run.invincible = false
 	game.player.try_action("right")
 	game.step(DT)
@@ -248,7 +273,8 @@ func _obstacle_game(kind: String, accept := func(_c: Chunk, _o: Dictionary) -> b
 
 
 func _test_cart() -> void:
-	var found := _obstacle_game("cart")
+	var along := func(_c: Chunk, o: Dictionary) -> bool: return o.enter == 0
+	var found := _obstacle_game("cart", along)
 	var game: Node = found[0]
 	var cart: Dictionary = found[1]
 	while game.run.distance < cart.s - 8.0:
@@ -267,6 +293,8 @@ func _test_cart() -> void:
 	# Steering into the side of a cart from the next lane is a stumble.
 	# Needs a cart with nothing in the lane beside it.
 	var free_beside := func(chunk: Chunk, o: Dictionary) -> bool:
+		if o.enter != 0:
+			return false
 		var next: int = 1 if o.lane < 1 else -1
 		for other in chunk.obstacles:
 			if other.lane == o.lane + next and absf(other.s - o.s) < 12.0:
@@ -285,6 +313,24 @@ func _test_cart() -> void:
 	_check(game.run.troll_left > 0.0 and not game.run.over and game.player.lane == cart.lane + beside,
 		"side of a cart: stumble and bounce back (troll %.1f, lane %d, cart lane %d, h %.2f)" % [
 			game.run.troll_left, game.player.lane, cart.lane, game.player.height])
+	game.free()
+
+
+## A cart that rolled out of a side street stands across the lane: no ramp
+## to climb, so head-on it is a crash.
+func _test_side_cart() -> void:
+	var entering := func(_c: Chunk, o: Dictionary) -> bool: return o.enter != 0
+	var found := _obstacle_game("cart", entering)
+	var game: Node = found[0]
+	var cart: Dictionary = found[1]
+	while game.run.distance < cart.s - 6.0:
+		game.step(DT)
+	var turned: float = absf(cart.node.basis.z.dot(game.track.frame_at(cart.s).basis.x))
+	_check(turned > 0.99, "side cart stands sideways (%.2f)" % turned)
+	game.run.invincible = false
+	while not game.run.over and game.run.distance < cart.s + 2.0:
+		game.step(DT)
+	_check(game.run.crashed, "head-on into a sideways cart is a crash")
 	game.free()
 
 

@@ -136,7 +136,8 @@ func floor_at(s: float, lane: int) -> float:
 	var result := chunk.floor_height(s - chunk.start_s, lane)
 	for near in nearby_chunks(s):
 		for o in near.obstacles:
-			if o.kind == "cart" and absf(o.x - near.lane_x(lane, tuning.lane_width)) < 0.3:
+			# Only a cart that stands along the lane can be climbed by its ramp.
+			if o.kind == "cart" and o.enter == 0 and absf(o.x - near.lane_x(lane, tuning.lane_width)) < 0.3:
 				result = maxf(result, ObstacleTypes.cart_surface(s - o.s))
 	return result
 
@@ -277,7 +278,7 @@ func _fill(chunk: Chunk, speed: float) -> void:
 		chunk.set_high_lane(rng.randi_range(-1, 1))
 		_add_high_coins(chunk)
 	elif chunk.kind.begins_with("gap"):
-		_add_hole_coins(chunk)
+		_shape_gap(chunk, speed)
 	_next_row_s = maxf(_next_row_s, chunk.start_s + 1.0)
 	var layout: ChunkLayout = director.pick(layouts[chunk.kind], _time_at(chunk.start_s, speed))
 	# Any order of the lane columns keeps a layout's rules, and varies it.
@@ -343,13 +344,40 @@ func _add_high_coins(chunk: Chunk) -> void:
 		chunk.add_coin(Chunk.HIGH_TOP + 1.0 + i * 1.5, chunk.high_lane, tuning.lane_width)
 
 
-## An arc of coins over the hole in the lane that splits off.
-func _add_hole_coins(chunk: Chunk) -> void:
-	var middle := (Chunk.HOLE_FROM + Chunk.HOLE_TO) * 0.5
-	for i in 7:
-		var d := (i - 3) * 1.0
-		var lift := 1.2 * (1.0 - pow(d / 4.0, 2.0))
-		chunk.add_coin(middle + d, chunk.gap_side(), tuning.lane_width, lift)
+## The lane that splits off: how far out, how high, how long, its holes
+## (1-3, 2-4 m long, shorter when slow), an arc of coins over each, and jump or slide obstacles
+## between them.
+func _shape_gap(chunk: Chunk, speed: float) -> void:
+	var drift_amount := rng.randf_range(1.5, 6.0)
+	var height := 0.0 if rng.randf() < 0.35 else rng.randf_range(1.0, 3.0)
+	var in_from := rng.randf_range(44.0, chunk.length - Chunk.GAP_BLEND - 10.0)
+	var first := Chunk.GAP_OUT_TO + 4.0
+	var last := in_from - 4.0
+	var count := mini(rng.randi_range(1, 3), int((last - first) / 14.0))
+	var holes: Array[Vector2] = []
+	var part := (last - first) / maxi(count, 1)
+	for i in count:
+		# Always at least 2.5 m of jump to spare at the current speed.
+		var hole_length := rng.randf_range(2.0, minf(4.0, speed * tuning.jump_airtime - 2.5))
+		var from := first + part * i + rng.randf_range(3.0, maxf(3.0, part - hole_length - 3.0))
+		holes.append(Vector2(from, from + hole_length))
+	chunk.set_gap(drift_amount, height, in_from, holes)
+	var side := chunk.gap_side()
+	for hole in holes:
+		var middle := (hole.x + hole.y) * 0.5
+		for i in 7:
+			var d := (i - 3) * 1.0
+			chunk.add_coin(middle + d, side, tuning.lane_width, 1.2 * (1.0 - pow(d / 4.0, 2.0)))
+	# Obstacles at least 6 m from any hole, so there is room to land and act.
+	var spot := first
+	while spot < last:
+		var clear := holes.all(func(h: Vector2) -> bool: return spot < h.x - 6.0 or spot > h.y + 6.0)
+		if clear and rng.randf() < 0.5:
+			var kinds := ["barrel", "hurdle", "rope"]
+			chunk.add_obstacle(kinds[rng.randi_range(0, 2)], spot, side, tuning.lane_width)
+			spot += maxf(speed * 0.9, 9.0)
+		else:
+			spot += 2.0
 
 
 ## Shuffles in place with the seeded RNG, so a seed always gives the same track.

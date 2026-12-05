@@ -13,8 +13,8 @@ const KINDS := {
 	"split": {"length": 60.0, "turn": 0.0, "rise": 0.0},
 	"merge": {"length": 30.0, "turn": 0.0, "rise": 0.0},
 	"fork": {"length": 94.0, "turn": 0.0, "rise": 0.0},
-	"gap_left": {"length": 60.0, "turn": 0.0, "rise": 0.0},
-	"gap_right": {"length": 60.0, "turn": 0.0, "rise": 0.0},
+	"gap_left": {"length": 90.0, "turn": 0.0, "rise": 0.0},
+	"gap_right": {"length": 90.0, "turn": 0.0, "rise": 0.0},
 }
 ## Merge: one lane between these offsets (8 m, under 1 s of running).
 const SINGLE_FROM := 11.0
@@ -35,15 +35,12 @@ const EXIT_CROSS_DEGREES := 60.0
 const EXIT_CROSS_HEIGHT := 9.0
 const FORK_SLOPE_LENGTH := 30.0
 const FORK_STUB := 160.0
-## Gap: an outer lane swings this far further out, runs on its own with a
-## hole to jump over, then joins the road again.
-const GAP_DRIFT := 1.5
+## Gap: an outer lane swings out (and maybe up), runs on its own with holes
+## to jump over, then joins the road again. set_gap() picks how far, how high,
+## how long and where the holes are, each time the chunk is used.
 const GAP_OUT_FROM := 6.0
-const GAP_OUT_TO := 16.0
-const GAP_IN_FROM := 44.0
-const GAP_IN_TO := 54.0
-const HOLE_FROM := 28.5
-const HOLE_TO := 31.5
+const GAP_BLEND := 12.0 ## metres to swing out, and to swing back in
+const GAP_OUT_TO := GAP_OUT_FROM + GAP_BLEND
 ## Split: the high route, in one of the lanes.
 const HIGH := 2.5
 const HIGH_FROM := 6.0
@@ -66,6 +63,10 @@ var chosen := false ## fork: the player has taken a branch
 var _stubs := {} ## fork: road drawn past each branch until the real track exists
 var _others := {} ## fork: the road shown past the branch not taken
 var high_lane := 0 ## split: the lane with the high route
+var gap_drift := 2.0 ## gap: extra sideways distance of the lane that splits off
+var gap_height := 0.0 ## gap: and its height above the road
+var gap_in_from := 50.0 ## gap: where it starts to swing back in
+var holes: Array[Vector2] = [] ## gap: from/to offsets of the holes
 var _lane_width := 2.5
 var _content := Node3D.new()
 
@@ -102,6 +103,8 @@ func local_frame(offset: float) -> Transform3D:
 
 ## Height of the walkable surface above the centre line.
 func floor_height(offset: float, lane: int) -> float:
+	if lane != 0 and lane == gap_side():
+		return gap_height * _gap_blend(offset)
 	if kind != "split" or lane != high_lane or offset < HIGH_FROM or offset > HIGH_TO:
 		return 0.0
 	if offset < HIGH_TOP:
@@ -133,7 +136,12 @@ func gap_side() -> int:
 func drift(offset: float) -> float:
 	if gap_side() == 0:
 		return 0.0
-	return GAP_DRIFT * (smoothstep(GAP_OUT_FROM, GAP_OUT_TO, offset) - smoothstep(GAP_IN_FROM, GAP_IN_TO, offset))
+	return gap_drift * _gap_blend(offset)
+
+
+## 0 where the lane runs with the road, 1 where it is fully out on its own.
+func _gap_blend(offset: float) -> float:
+	return smoothstep(GAP_OUT_FROM, GAP_OUT_TO, offset) - smoothstep(gap_in_from, gap_in_from + GAP_BLEND, offset)
 
 
 ## The lane that split off has open air on both sides here.
@@ -142,7 +150,40 @@ func separated(offset: float) -> bool:
 
 
 func in_hole(offset: float, lane: int) -> bool:
-	return lane != 0 and lane == gap_side() and offset > HOLE_FROM and offset < HOLE_TO
+	if lane == 0 or lane != gap_side():
+		return false
+	for hole in holes:
+		if offset > hole.x and offset < hole.y:
+			return true
+	return false
+
+
+## Gap: shapes the lane that splits off and builds it, with its holes, posts
+## under it when it is raised, and dark edges that make the holes easy to read.
+func set_gap(drift_amount: float, height: float, in_from: float, hole_list: Array[Vector2]) -> void:
+	gap_drift = drift_amount
+	gap_height = height
+	gap_in_from = in_from
+	holes = hole_list
+	var out := gap_side()
+	var outer := func(o: float) -> float: return out * (_lane_width + drift(o))
+	var width := func(_o: float) -> float: return _lane_width
+	var lift := func(o: float) -> float: return floor_height(o, out)
+	var start := 0.0
+	for hole in holes:
+		_add_strip(outer, width, 0.0, Shapes.GROUND, start, hole.x, lift, _content)
+		for edge: float in [hole.x - 0.3, hole.y]:
+			_add_strip(outer, width, 0.012, Shapes.HOLE_EDGE, edge, edge + 0.3, lift, _content)
+		start = hole.y
+	_add_strip(outer, width, 0.0, Shapes.GROUND, start, length, lift, _content)
+	var post_at := GAP_OUT_FROM
+	while post_at < length:
+		var h := floor_height(post_at, out)
+		if h > 0.4 and not in_hole(post_at, out):
+			var post := Shapes.box(Vector3(0.35, h, 0.35), Shapes.HOLE_EDGE.lightened(0.25))
+			post.transform = local_frame(post_at).translated_local(Vector3(outer.call(post_at), h * 0.5 - 0.02, 0.0))
+			_content.add_child(post)
+		post_at += 6.0
 
 
 ## Lanes that layout rows use: not the high route or the lane that splits off.
@@ -299,6 +340,8 @@ func remove_obstacles(matching: Callable) -> void:
 func clear_content() -> void:
 	gate = {}
 	high_lane = 0
+	holes = []
+	gap_height = 0.0
 	obstacles.clear()
 	coins.clear()
 	chosen = false
@@ -312,9 +355,10 @@ func clear_content() -> void:
 func add_obstacle(obstacle_kind: String, offset: float, lane: int, lane_width: float) -> Dictionary:
 	var node := ObstacleTypes.build(obstacle_kind)
 	var x := lane_x_at(lane, lane_width, offset)
-	node.transform = local_frame(offset).translated_local(Vector3(x, 0.0, 0.0))
+	var base := floor_height(offset, lane) if lane == gap_side() and lane != 0 else 0.0
+	node.transform = local_frame(offset).translated_local(Vector3(x, base, 0.0))
 	_content.add_child(node)
-	var o := {"kind": obstacle_kind, "s": start_s + offset, "lane": lane, "x": x, "hit": false, "branch": side,
+	var o := {"base": base, "kind": obstacle_kind, "s": start_s + offset, "lane": lane, "x": x, "hit": false, "branch": side,
 		"node": node, "rolling": false, "warned": false, "enter": 0, "target_x": x, "from_x": x}
 	obstacles.append(o)
 	return o
@@ -326,6 +370,8 @@ func enter_from_side(o: Dictionary, from: int, lane_width: float) -> void:
 	var offset: float = o.s - start_s
 	o.enter = from
 	o.from_x = from * (lane_width * 1.5 + 4.0)
+	if o.kind != "barrel":
+		o.depth = 2.2 # standing sideways
 	o.x = o.from_x
 	if o.kind == "barrel":
 		o.node.queue_free()
@@ -346,10 +392,9 @@ func slide_in(o: Dictionary, distance: float) -> void:
 func _place_entering(o: Dictionary) -> void:
 	var node: Node3D = o.node
 	node.transform = local_frame(o.s - start_s).translated_local(Vector3(o.x, 0.0, 0.0))
-	if o.kind == "cart":
-		# Comes out sideways and turns into the lane as it arrives.
-		var left: float = absf(o.x - o.target_x) / absf(o.from_x - o.target_x)
-		node.rotate_object_local(Vector3.UP, -o.enter * PI * 0.5 * smoothstep(0.0, 1.0, left))
+	if o.kind != "barrel":
+		# Carts roll out sideways and stay that way: a wall across the lane.
+		node.rotate_object_local(Vector3.UP, -o.enter * PI * 0.5)
 
 
 ## A short street off the side of the road, with a house on each corner.
@@ -418,21 +463,14 @@ func _build_ground(lane_width: float) -> void:
 	add_child(bar)
 
 
-## Two lanes of road, and the outer lane on its own with a hole in it.
+## The two lanes that stay; set_gap() builds the one that splits off.
 func _build_gap_ground(lane_width: float) -> void:
 	var out := gap_side()
-	var lane_width_of := func(_o: float) -> float: return lane_width
 	_add_strip(func(_o: float) -> float: return -out * lane_width * 0.5,
 		func(_o: float) -> float: return lane_width * 2.0, 0.0, Shapes.GROUND)
-	var outer := func(o: float) -> float: return out * (lane_width + drift(o))
-	_add_strip(outer, lane_width_of, 0.0, Shapes.GROUND, 0.0, HOLE_FROM)
-	_add_strip(outer, lane_width_of, 0.0, Shapes.GROUND, HOLE_TO, length)
 	var line := func(_o: float) -> float: return 0.08
 	for x: float in [-0.5, 0.5]:
 		_add_strip(func(_o: float) -> float: return x * lane_width, line, 0.01, Shapes.LINE)
-	# Dark edges make the hole easy to read from far away.
-	for edge: float in [HOLE_FROM - 0.3, HOLE_TO]:
-		_add_strip(outer, lane_width_of, 0.012, Shapes.HOLE_EDGE, edge, edge + 0.3)
 	var bar := Shapes.box(Vector3(lane_width * 3.0, 0.02, 0.4), Shapes.LINE)
 	bar.position = Vector3(0.0, 0.01, -0.2)
 	add_child(bar)
@@ -470,7 +508,7 @@ func _bridge_blend(offset: float) -> float:
 
 
 func _add_strip(center_x: Callable, width: Callable, y: float, color: Color,
-		from := 0.0, to := -1.0) -> void:
+		from := 0.0, to := -1.0, lift := Callable(), parent: Node = null) -> void:
 	if to < 0.0:
 		to = length
 	var st := SurfaceTool.new()
@@ -486,14 +524,21 @@ func _add_strip(center_x: Callable, width: Callable, y: float, color: Color,
 		var wb: float = width.call(ob)
 		var ca: float = center_x.call(oa)
 		var cb: float = center_x.call(ob)
-		var al := a * Vector3(ca - wa * 0.5, y, 0.0)
-		var ar := a * Vector3(ca + wa * 0.5, y, 0.0)
-		var bl := b * Vector3(cb - wb * 0.5, y, 0.0)
-		var br := b * Vector3(cb + wb * 0.5, y, 0.0)
+		var ya := y + (float(lift.call(oa)) if lift.is_valid() else 0.0)
+		var yb := y + (float(lift.call(ob)) if lift.is_valid() else 0.0)
+		var al := a * Vector3(ca - wa * 0.5, ya, 0.0)
+		var ar := a * Vector3(ca + wa * 0.5, ya, 0.0)
+		var bl := b * Vector3(cb - wb * 0.5, yb, 0.0)
+		var br := b * Vector3(cb + wb * 0.5, yb, 0.0)
 		# Clockwise seen from above = front face in Godot.
 		for v: Vector3 in [al, bl, br, al, br, ar]:
 			st.add_vertex(v)
 	var node := MeshInstance3D.new()
 	node.mesh = st.commit()
 	node.material_override = Shapes.material(color)
-	add_child(node)
+	if lift.is_valid():
+		# Raised road is seen from below and the side too.
+		var material: StandardMaterial3D = Shapes.material(color).duplicate()
+		material.cull_mode = BaseMaterial3D.CULL_DISABLED
+		node.material_override = material
+	(parent if parent != null else self).add_child(node)
