@@ -105,7 +105,10 @@ func local_frame(offset: float) -> Transform3D:
 ## Height of the walkable surface above the centre line.
 func floor_height(offset: float, lane: int) -> float:
 	if lane != 0 and lane == gap_side():
-		return gap_height * _gap_blend(offset)
+		# Rises only once fully out on its own, and is down again before it
+		# swings back, so stepping in and out is always on the level.
+		return gap_height * (smoothstep(GAP_OUT_TO, GAP_OUT_TO + 10.0, offset)
+			- smoothstep(gap_in_from - 10.0, gap_in_from, offset))
 	if kind != "split" or lane != high_lane or offset < HIGH_FROM or offset > HIGH_TO:
 		return 0.0
 	if offset < HIGH_TOP:
@@ -373,17 +376,22 @@ func add_obstacle(obstacle_kind: String, offset: float, lane: int, lane_width: f
 
 ## Moves an obstacle into a side street on side `from` (-1 left, 1 right).
 ## slide_in() later brings it out into its lane.
-func enter_from_side(o: Dictionary, from: int, lane_width: float) -> void:
+## A cart becomes a long wagon that stops across its lane and lane `beside`.
+func enter_from_side(o: Dictionary, from: int, lane_width: float, beside := 0) -> void:
 	var offset: float = o.s - start_s
 	o.enter = from
 	o.from_x = from * (lane_width * 1.5 + 4.0)
-	if o.kind != "barrel":
-		o.depth = 2.2 # standing sideways
 	o.x = o.from_x
+	o.node.queue_free()
 	if o.kind == "barrel":
-		o.node.queue_free()
 		o.node = ObstacleTypes.build("barrel_lying")
-		_content.add_child(o.node)
+	else:
+		o.node = ObstacleTypes.build("wagon")
+		o.depth = 2.2
+		o.half = lane_width * 0.5
+		o.target_x = (lane_x(o.lane, lane_width) + lane_x(beside, lane_width)) * 0.5
+		o.lanes = [o.lane, beside]
+	_content.add_child(o.node)
 	_place_entering(o)
 	_add_street(offset, from, lane_width)
 
@@ -399,9 +407,6 @@ func slide_in(o: Dictionary, distance: float) -> void:
 func _place_entering(o: Dictionary) -> void:
 	var node: Node3D = o.node
 	node.transform = local_frame(o.s - start_s).translated_local(Vector3(o.x, 0.0, 0.0))
-	if o.kind != "barrel":
-		# Carts roll out sideways and stay that way: a wall across the lane.
-		node.rotate_object_local(Vector3.UP, -o.enter * PI * 0.5)
 
 
 ## A short street off the side of the road, with a house on each corner.

@@ -16,7 +16,7 @@ var fell_off := false
 var can_fall := false ## true while actually on a bridge
 var drift_lane := 0 ## gap chunk: the lane that splits off (0: none)
 var drift := 0.0 ## and how far further out it is now
-var gap_open := false ## that lane has open air beside it: steering across falls
+var gap_open := false ## that lane has open air beside it: no steering across
 var _jump_base := 0.0
 var _drop_velocity := 0.0 ## falling off the high route
 var _move_time := 0.15
@@ -136,9 +136,8 @@ func _steer(direction: int) -> void:
 	if layout == "single":
 		return
 	var target := lane + direction
-	# Across the open air beside the lane that split off, or out of it.
+	# No way across the open air beside the lane that split off.
 	if gap_open and drift_lane != 0 and (lane == drift_lane or target == drift_lane):
-		fell_off = true
 		return
 	if layout == "narrow":
 		# Two lanes (-1 and 1); steering outwards leaves the bridge.

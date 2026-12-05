@@ -23,6 +23,7 @@ const ROLL_RADIUS := 0.45
 ## Barrels and carts that come out of a side street: they are in their lane
 ## this long before the player gets there.
 const ENTER_DONE := 1.2
+const WAGON_LENGTH := 4.8
 const ENTER_SPEED := {"barrel": 7.0, "cart": 6.0, "wall_cart": 6.0}
 const CAN_ENTER := ["barrel", "cart", "wall_cart"]
 
@@ -55,6 +56,20 @@ static func build(kind: String) -> Node3D:
 			panel.position.y = 1.55
 			panel.material_override = Shapes.glow(Shapes.GATE, 0.4)
 			root.add_child(panel)
+		"wagon":
+			# Rolls out of a side street and stops across two lanes. No ramp.
+			var body := Shapes.box(Vector3(WAGON_LENGTH, CART_HEIGHT, 2.2), Shapes.BLOCK)
+			body.position.y = CART_HEIGHT * 0.5
+			root.add_child(body)
+			var stripe := Shapes.box(Vector3(WAGON_LENGTH + 0.02, 0.25, 2.22), Shapes.BLOCK.darkened(0.45))
+			stripe.position.y = CART_HEIGHT - 0.3
+			root.add_child(stripe)
+			for x: float in [-1.7, 1.7]:
+				for z: float in [-1.15, 1.15]:
+					var wheel := Shapes.cylinder(0.35, 0.15, Shapes.BLOCK.darkened(0.6))
+					wheel.position = Vector3(x, 0.35, z)
+					wheel.rotation.x = PI / 2.0
+					root.add_child(wheel)
 		"barrel_lying":
 			# Lies along the track and rolls sideways out of a side street.
 			var spinner := Node3D.new()

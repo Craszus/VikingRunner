@@ -2,6 +2,7 @@ extends Node3D
 
 const TUNING_PATH := "res://config/game_tuning.tres"
 const PLAYER_HALF_DEPTH := 0.35
+const STEP_UP := 1.0 ## highest edge you can step onto sideways
 
 var tuning: GameTuning
 var run: RunState
@@ -111,10 +112,13 @@ func step(delta: float) -> void:
 		warnings += 1
 		warning_sound.play()
 	var floor_y := track.floor_at(run.distance, player.lane)
-	# Steering into the side of the high route.
-	if player.is_changing_lane() and floor_y - player.height > 0.5:
+	# Steering into a raised surface: a low edge is stepped up onto, a high one
+	# stops you. Only the side of a cart counts as a hit (it is an obstacle).
+	if player.is_changing_lane() and floor_y - player.height > STEP_UP:
+		var cart := track.floor_at(run.distance, player.lane, false) < floor_y - 0.01
 		player.bounce_back()
-		run.hit(false)
+		if cart:
+			run.hit(false)
 		floor_y = track.floor_at(run.distance, player.lane)
 	player.step(delta, floor_y)
 	# The hole in the lane that split off: no ground under your feet.
@@ -139,7 +143,7 @@ func _check_collisions(old_s: float) -> void:
 			var reach: float = o.get("depth", data.depth) * 0.5 + PLAYER_HALF_DEPTH
 			if o.hit or run.distance < o.s - reach or old_s > o.s + reach:
 				continue
-			if absf(player.lateral - o.x) > 1.3:
+			if absf(player.lateral - o.x) > 1.3 + o.get("half", 0.0):
 				continue
 			# Heights are from the surface the obstacle stands on.
 			if top - o.base <= data.y_min or bottom - o.base >= data.y_max:

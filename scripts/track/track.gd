@@ -151,9 +151,11 @@ func chunk_at(s: float) -> Chunk:
 	return chunks[_index_of(s)]
 
 
-func floor_at(s: float, lane: int) -> float:
+func floor_at(s: float, lane: int, with_carts := true) -> float:
 	var chunk := chunk_at(s)
 	var result := chunk.floor_height(s - chunk.start_s, lane)
+	if not with_carts:
+		return result
 	for near in nearby_chunks(s):
 		for o in near.obstacles:
 			# Only a cart that stands along the lane can be climbed by its ramp.
@@ -437,7 +439,7 @@ func _add_row(chunk: Chunk, offset: float, cells: String, lanes: Array, room: fl
 	_last_row_s = maxf(_last_row_s, chunk.start_s + offset)
 	var used: Array = placed.map(func(o: Dictionary) -> int: return o.lane)
 	for o in placed:
-		if _comes_from_side(chunk, o, used):
+		if _comes_from_side(chunk, o, used, coin_lanes):
 			continue
 		if o.kind == "cart" and rng.randf() < 0.5:
 			for d: float in [-1.0, 0.0, 1.0]:
@@ -461,11 +463,13 @@ func _place(chunk: Chunk, kind: String, offset: float, lane: int) -> Dictionary:
 
 ## Often lets a barrel or cart come out of a side street instead of standing
 ## there. Only on plain road, and never through a lane taken in the same row.
-func _comes_from_side(chunk: Chunk, o: Dictionary, used: Array) -> bool:
+func _comes_from_side(chunk: Chunk, o: Dictionary, used: Array, coin_lanes: Array = []) -> bool:
 	if not SIDE_STREETS.has(chunk.kind) or not ObstacleTypes.CAN_ENTER.has(o.kind):
 		return false
 	if rng.randf() > side_entry_chance:
 		return false
+	if o.kind != "barrel":
+		return _wagon_from_side(chunk, o, used, coin_lanes)
 	var from: int = o.lane
 	# Sometimes from the far side, rolling across the other lanes first.
 	if from != 0 and not used.has(0) and not used.has(-from) and rng.randf() < 0.4:
@@ -480,6 +484,24 @@ func _comes_from_side(chunk: Chunk, o: Dictionary, used: Array) -> bool:
 		# It crosses that lane, so no rolling barrel may come down it here.
 		_lane_last[from] = maxf(_lane_last[from], o.s)
 	chunk.enter_from_side(o, from, tuning.lane_width)
+	return true
+
+
+## A cart from a side street is a long wagon over two lanes, so it needs the
+## lane beside it empty (no obstacle, no coins) and the third lane open.
+func _wagon_from_side(chunk: Chunk, o: Dictionary, used: Array, coin_lanes: Array) -> bool:
+	if used.size() > 1:
+		return false
+	var from: int = o.lane if o.lane != 0 else (-1 if rng.randf() < 0.5 else 1)
+	var beside: int = 0 if o.lane != 0 else from
+	if coin_lanes.has(beside):
+		return false
+	# Sometimes from the far side, rolling across the open lane first.
+	if o.lane != 0 and not coin_lanes.has(-o.lane) and rng.randf() < 0.4:
+		from = -o.lane
+	for lane: int in [-1, 0, 1]:
+		_lane_last[lane] = maxf(_lane_last[lane], o.s)
+	chunk.enter_from_side(o, from, tuning.lane_width, beside)
 	return true
 
 

@@ -154,8 +154,8 @@ func _test_gap() -> void:
 		while game.run.distance < chunk.start_s + Chunk.GAP_OUT_TO:
 			game.step(DT)
 		var x: float = game.player.lateral
-		_check(x < -2.5 - 1.2 and absf(game.player.height - chunk.gap_height) < 0.05,
-			"the outer lane has split off (x %.2f, height %.2f)" % [x, game.player.height])
+		_check(x < -2.5 - 1.2 and game.player.height < 0.05,
+			"the outer lane has split off, still level (x %.2f, height %.2f)" % [x, game.player.height])
 		game.run.invincible = false
 		var end: float = chunk.start_s + chunk.gap_in_from
 		while game.run.distance < end and not game.run.over:
@@ -184,8 +184,27 @@ func _test_gap() -> void:
 	var game: Node = _run_to("gap_left", Chunk.GAP_OUT_TO + 2.0, -1)
 	game.run.invincible = false
 	game.player.try_action("right")
-	game.step(DT)
-	_check(game.run.over, "steering across the open air falls")
+	for i in 20:
+		game.step(DT)
+	_check(not game.run.over and game.player.lane == -1, "no steering across the open air, and no fall")
+	game.free()
+	# Stepping into the lane before it splits off, and out again where it is back.
+	game = _run_to("gap_left", 2.0, 0)
+	game.run.invincible = false
+	game.player.try_action("left")
+	for i in 20:
+		game.step(DT)
+	var split_chunk: Chunk = game.track.chunk_at(game.run.distance)
+	_check(game.player.lane == -1 and game.run.troll_left == 0.0, "steps into the side lane at its start")
+	game.run.invincible = true # holes and obstacles are tested above
+	while game.run.distance < split_chunk.start_s + split_chunk.gap_in_from + Chunk.GAP_BLEND + 1.0:
+		if split_chunk.in_hole(game.run.distance - split_chunk.start_s + 2.0, -1):
+			game.player.try_action("jump")
+		game.step(DT)
+	game.player.try_action("right")
+	for i in 20:
+		game.step(DT)
+	_check(game.player.lane == 0, "steps out of the side lane once it is back")
 	game.free()
 
 
@@ -240,9 +259,11 @@ func _test_track_types() -> void:
 		for i in 40:
 			game.step(DT)
 		_check(game.player.height < 0.05 and game.player.lane != high, "drops down from the high route")
+		var troll: float = game.run.troll_left
 		game.player.try_action("right" if away == "left" else "left")
 		game.step(DT)
-		_check(game.player.lane != high, "bounces off the side of the high route")
+		_check(game.player.lane != high and game.run.troll_left <= troll,
+			"stopped by the side of the high route, without a hit")
 		game.free()
 		if high_lanes.size() == 3:
 			break
@@ -335,22 +356,23 @@ func _test_cart() -> void:
 	game.free()
 
 
-## A cart that rolled out of a side street stands across the lane: no ramp
-## to climb, so head-on it is a crash.
+## A cart that rolled out of a side street is a long wagon across two lanes,
+## without a ramp: head-on in either lane is a crash.
 func _test_side_cart() -> void:
 	var entering := func(_c: Chunk, o: Dictionary) -> bool: return o.enter != 0
-	var found := _obstacle_game("cart", entering)
-	var game: Node = found[0]
-	var cart: Dictionary = found[1]
-	while game.run.distance < cart.s - 6.0:
-		game.step(DT)
-	var turned: float = absf(cart.node.basis.z.dot(game.track.frame_at(cart.s).basis.x))
-	_check(turned > 0.99, "side cart stands sideways (%.2f)" % turned)
-	game.run.invincible = false
-	while not game.run.over and game.run.distance < cart.s + 2.0:
-		game.step(DT)
-	_check(game.run.crashed, "head-on into a sideways cart is a crash")
-	game.free()
+	for which in 2:
+		var found := _obstacle_game("cart", entering, func(o: Dictionary) -> int: return o.lanes[which])
+		var game: Node = found[0]
+		var cart: Dictionary = found[1]
+		while game.run.distance < cart.s - 6.0:
+			game.step(DT)
+		_check(absf(absf(cart.x) - 1.25) < 0.01 and cart.lanes.size() == 2,
+			"wagon stands across lanes %s (x %.2f)" % [cart.lanes, cart.x])
+		game.run.invincible = false
+		while not game.run.over and game.run.distance < cart.s + 2.0:
+			game.step(DT)
+		_check(game.run.crashed, "head-on into a wagon in lane %d is a crash" % cart.lanes[which])
+		game.free()
 
 
 func _test_wall_cart() -> void:
