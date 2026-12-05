@@ -13,6 +13,7 @@ const TROLL := Color(0.08, 0.3, 0.1)
 const HOUSE := Color(0.42, 0.3, 0.2)
 const ROOF := Color(0.25, 0.17, 0.12)
 const GATE := Color(0.2, 0.95, 1.0)
+const HOLE_EDGE := Color(0.15, 0.15, 0.17)
 
 static var _materials := {}
 static var _meshes := {}

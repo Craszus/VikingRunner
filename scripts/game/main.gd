@@ -75,6 +75,9 @@ func step(delta: float) -> void:
 	var into := run.distance - here.start_s
 	# No falling while the road is still wide at the bridge ends.
 	player.can_fall = here.kind == "bridge" and into > Chunk.TAPER * 0.7 and into < here.length - Chunk.TAPER * 0.7
+	player.drift_lane = here.gap_side()
+	player.drift = here.drift(into)
+	player.gap_open = here.separated(into)
 	input.process_buffer(delta, player.try_action)
 	if player.fell_off:
 		player.fell_off = false
@@ -94,6 +97,10 @@ func step(delta: float) -> void:
 		run.hit(false)
 		floor_y = track.floor_at(run.distance, player.lane)
 	player.step(delta, floor_y)
+	# The hole in the lane that split off: no ground under your feet.
+	var now := track.chunk_at(run.distance)
+	if now.in_hole(run.distance - now.start_s, player.lane) and player.height < 0.05 			and not player.is_changing_lane():
+		run.fall()
 	_check_collisions(old_s)
 	_check_gates(old_s)
 	next_gate_in = track.update_gates(run.distance, run.speed())
@@ -125,7 +132,8 @@ func _check_collisions(old_s: float) -> void:
 			var from_side: bool = player.is_changing_lane() and old_s > o.s - reach
 			if from_side:
 				player.bounce_back()
-			run.hit(not from_side and data.y_max > 2.0 and data.y_min == 0.0)
+			# Head-on into anything you cannot jump or slide (crates, wall cart): crash.
+			run.hit(not from_side and data.y_max > 1.7 and data.y_min == 0.0)
 		for c in chunk.coins:
 			if c.taken or absf(c.s - run.distance) > 0.7:
 				continue

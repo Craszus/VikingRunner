@@ -14,6 +14,9 @@ var floor_y := 0.0
 var layout := "full" ## "full", "narrow" or "single", see Track.layout_at
 var fell_off := false
 var can_fall := false ## true while actually on a bridge
+var drift_lane := 0 ## gap chunk: the lane that splits off (0: none)
+var drift := 0.0 ## and how far further out it is now
+var gap_open := false ## that lane has open air beside it: steering across falls
 var _jump_base := 0.0
 var _drop_velocity := 0.0 ## falling off the high route
 var _move_time := 0.15
@@ -71,7 +74,10 @@ func try_action(action: String) -> bool:
 
 
 func lane_x(target: int) -> float:
-	return target * tuning.lane_width * (0.5 if layout == "narrow" else 1.0)
+	var x := target * tuning.lane_width * (0.5 if layout == "narrow" else 1.0)
+	if target != 0 and target == drift_lane:
+		x += target * drift
+	return x
 
 
 ## Moves the player smoothly out of lanes that no longer exist.
@@ -96,6 +102,8 @@ func step(delta: float, floor_height := 0.0) -> void:
 	if _lane_t < 1.0:
 		_lane_t = minf(_lane_t + delta / _move_time, 1.0)
 		lateral = lerpf(_lane_from, lane_x(lane), smoothstep(0.0, 1.0, _lane_t))
+	else:
+		lateral = lane_x(lane)
 	slide_left = maxf(slide_left - delta, 0.0)
 	if jump_time >= 0.0:
 		jump_time += delta
@@ -128,6 +136,10 @@ func _steer(direction: int) -> void:
 	if layout == "single":
 		return
 	var target := lane + direction
+	# Across the open air beside the lane that split off, or out of it.
+	if gap_open and drift_lane != 0 and (lane == drift_lane or target == drift_lane):
+		fell_off = true
+		return
 	if layout == "narrow":
 		# Two lanes (-1 and 1); steering outwards leaves the bridge.
 		target = direction

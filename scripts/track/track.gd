@@ -5,7 +5,9 @@ extends Node3D
 var tuning: GameTuning
 var chunks: Array[Chunk] = []
 var rng := RandomNumberGenerator.new()
-const SPECIAL := ["bridge", "split", "merge", "fork"]
+const SPECIAL := ["bridge", "split", "merge", "fork", "gap_left", "gap_right"]
+## Picked with equal chance; "gap" becomes gap_left or gap_right.
+const SPECIAL_PICKS := ["bridge", "split", "merge", "fork", "gap"]
 const NARROWING := ["bridge", "merge"]
 ## Plain road with room beside it for side streets.
 const SIDE_STREETS := ["straight", "left", "right", "ramp_up", "ramp_down"]
@@ -226,7 +228,9 @@ func _pick_kind() -> String:
 		elif _plan.size() >= 2 and _plan[-2] == "fork" and kind.begins_with("ramp"):
 			kind = "straight"
 		else:
-			kind = SPECIAL[rng.randi_range(0, SPECIAL.size() - 1)]
+			kind = SPECIAL_PICKS[rng.randi_range(0, SPECIAL_PICKS.size() - 1)]
+			if kind == "gap":
+				kind = "gap_left" if rng.randf() < 0.5 else "gap_right"
 		if SPECIAL.has(kind) and SPECIAL.has(previous):
 			kind = "straight"
 		# After a fork the road goes up (over the other) or down (under it).
@@ -270,11 +274,15 @@ func _fill(chunk: Chunk, speed: float) -> void:
 	elif chunk.kind == "bridge":
 		_next_row_s = maxf(_next_row_s, chunk.start_s + speed)
 	elif chunk.kind == "split":
+		chunk.set_high_lane(rng.randi_range(-1, 1))
 		_add_high_coins(chunk)
+	elif chunk.kind.begins_with("gap"):
+		_add_hole_coins(chunk)
 	_next_row_s = maxf(_next_row_s, chunk.start_s + 1.0)
 	var layout: ChunkLayout = director.pick(layouts[chunk.kind], _time_at(chunk.start_s, speed))
-	var mirror := rng.randf() < 0.5
-	var lanes := ChunkLayout.lanes_for(chunk.kind)
+	# Any order of the lane columns keeps a layout's rules, and varies it.
+	var lanes := chunk.layout_lanes()
+	_shuffle(lanes)
 	var row_index := 0
 	var clear := tuning.gate_clear * speed
 	while _next_row_s < limit:
@@ -289,8 +297,6 @@ func _fill(chunk: Chunk, speed: float) -> void:
 		else:
 			var row: String = layout.rows[row_index % layout.rows.size()]
 			var cells := ChunkLayout.cells_of(row)
-			if mirror:
-				cells = cells.reverse()
 			spacing = ChunkLayout.spacing_of(row)
 			_add_row(chunk, offset, cells, lanes, gap * spacing)
 			row_index += 1
@@ -317,11 +323,13 @@ func _fill_fork(chunk: Chunk, gap: float, speed: float) -> void:
 			layout = easier.pick_random() if not easier.is_empty() else layout
 		var offset := Chunk.FORK_COMMIT + 8.0
 		var row_index := 0
+		var lanes: Array[int] = [-1, 0, 1]
+		_shuffle(lanes)
 		while offset < chunk.length - 4.0:
 			if layout != null:
 				var row: String = layout.rows[row_index % layout.rows.size()]
 				var cells := ChunkLayout.cells_of(row)
-				_add_row(chunk, offset, cells, [-1, 0, 1], gap, branch == rich)
+				_add_row(chunk, offset, cells, lanes, gap, branch == rich)
 				row_index += 1
 			elif branch == rich:
 				_coin_line(chunk, offset, rng.randi_range(-1, 1), gap)
@@ -332,7 +340,25 @@ func _fill_fork(chunk: Chunk, gap: float, speed: float) -> void:
 
 func _add_high_coins(chunk: Chunk) -> void:
 	for i in 18:
-		chunk.add_coin(Chunk.HIGH_TOP + 1.0 + i * 1.5, 0, tuning.lane_width)
+		chunk.add_coin(Chunk.HIGH_TOP + 1.0 + i * 1.5, chunk.high_lane, tuning.lane_width)
+
+
+## An arc of coins over the hole in the lane that splits off.
+func _add_hole_coins(chunk: Chunk) -> void:
+	var middle := (Chunk.HOLE_FROM + Chunk.HOLE_TO) * 0.5
+	for i in 7:
+		var d := (i - 3) * 1.0
+		var lift := 1.2 * (1.0 - pow(d / 4.0, 2.0))
+		chunk.add_coin(middle + d, chunk.gap_side(), tuning.lane_width, lift)
+
+
+## Shuffles in place with the seeded RNG, so a seed always gives the same track.
+func _shuffle(items: Array) -> void:
+	for i in range(items.size() - 1, 0, -1):
+		var j := rng.randi_range(0, i)
+		var kept: Variant = items[i]
+		items[i] = items[j]
+		items[j] = kept
 
 
 ## One layout row. '$' (or, with coins_everywhere, any open lane) gets coins.
@@ -381,7 +407,12 @@ func _comes_from_side(chunk: Chunk, o: Dictionary, used: Array) -> bool:
 	if rng.randf() > side_entry_chance:
 		return false
 	var from: int = o.lane
-	if from == 0:
+	# Sometimes from the far side, rolling across the other lanes first.
+	if from != 0 and not used.has(0) and not used.has(-from) and rng.randf() < 0.4:
+		from = -from
+		for crossed: int in [0, from]:
+			_lane_last[crossed] = maxf(_lane_last[crossed], o.s)
+	elif from == 0:
 		var free: Array = [-1, 1].filter(func(l: int) -> bool: return not used.has(l))
 		if free.is_empty():
 			return false

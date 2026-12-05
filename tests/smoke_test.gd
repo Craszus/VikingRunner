@@ -105,6 +105,7 @@ func _run() -> void:
 
 	_test_track_types()
 	_test_cart()
+	_test_wall_cart()
 	_test_rolling(false)
 	_test_rolling(true)
 	_test_layouts()
@@ -135,6 +136,34 @@ func _run_to(kind: String, offset: float, lane := 0) -> Node:
 	return game
 
 
+## The outer lane splits off with a hole: jump it, or be caught.
+func _test_gap() -> void:
+	for jump: bool in [false, true]:
+		var game: Node = _run_to("gap_left", 1.0, -1)
+		var chunk: Chunk = game.track.chunk_at(game.run.distance)
+		while game.run.distance < chunk.start_s + 22.0:
+			game.step(DT)
+		var x: float = game.player.lateral
+		_check(x < -2.5 - 1.2, "the outer lane has split off (x %.2f)" % x)
+		game.run.invincible = false
+		var take_off: float = chunk.start_s + Chunk.HOLE_FROM - game.run.speed() * 0.3
+		while game.run.distance < chunk.start_s + Chunk.HOLE_TO + 2.0 and not game.run.over:
+			if jump and game.run.distance >= take_off and game.player.jump_time < 0.0 and game.player.height == 0.0:
+				game.player.try_action("jump")
+			game.step(DT)
+		if jump:
+			_check(not game.run.over, "jumping the hole")
+		else:
+			_check(game.run.over, "running into the hole is a catch")
+		game.free()
+	var game: Node = _run_to("gap_left", 25.0, -1)
+	game.run.invincible = false
+	game.player.try_action("right")
+	game.step(DT)
+	_check(game.run.over, "steering across the open air falls")
+	game.free()
+
+
 func _test_track_types() -> void:
 	var game := _run_to("bridge", 12.0)
 	var p: Player = game.player
@@ -152,20 +181,37 @@ func _test_track_types() -> void:
 	_check(game.player.lane == 0, "no steering in the single lane")
 	game.free()
 
-	game = _run_to("split", 30.0)
-	_check(absf(game.player.height - Chunk.HIGH) < 0.05, "middle lane climbs to %.1f m" % game.player.height)
-	var coins: int = game.run.coins
-	for i in 60:
+	var high_lanes := {}
+	for attempt in 12:
+		game = _run_to("split", 1.0)
+		var split: Chunk = game.track.chunk_at(game.run.distance)
+		var high := split.high_lane
+		high_lanes[high] = true
+		while game.player.lane != high:
+			game.player.try_action("left" if high < game.player.lane else "right")
+			for i in 12:
+				game.step(DT)
+		while game.run.distance < split.start_s + 30.0:
+			game.step(DT)
+		_check(absf(game.player.height - Chunk.HIGH) < 0.05, "lane %d climbs to %.1f m" % [high, game.player.height])
+		var coins: int = game.run.coins
+		for i in 60:
+			game.step(DT)
+		_check(game.run.coins > coins, "coins on the high route")
+		var away := "left" if high > -1 else "right"
+		game.player.try_action(away)
+		for i in 40:
+			game.step(DT)
+		_check(game.player.height < 0.05 and game.player.lane != high, "drops down from the high route")
+		game.player.try_action("right" if away == "left" else "left")
 		game.step(DT)
-	_check(game.run.coins > coins, "coins on the high route")
-	game.player.try_action("left")
-	for i in 40:
-		game.step(DT)
-	_check(game.player.height < 0.05 and game.player.lane == -1, "drops down from the high route")
-	game.player.try_action("right")
-	game.step(DT)
-	_check(game.player.lane == -1, "bounces off the side of the high route")
-	game.free()
+		_check(game.player.lane != high, "bounces off the side of the high route")
+		game.free()
+		if high_lanes.size() == 3:
+			break
+	_check(high_lanes.size() == 3, "high route in every lane")
+
+	_test_gap()
 
 	for way: int in [-1, 1]:
 		game = _run_to("fork", 80.0, way)
@@ -239,6 +285,19 @@ func _test_cart() -> void:
 	_check(game.run.troll_left > 0.0 and not game.run.over and game.player.lane == cart.lane + beside,
 		"side of a cart: stumble and bounce back (troll %.1f, lane %d, cart lane %d, h %.2f)" % [
 			game.run.troll_left, game.player.lane, cart.lane, game.player.height])
+	game.free()
+
+
+func _test_wall_cart() -> void:
+	var found := _obstacle_game("wall_cart")
+	var game: Node = found[0]
+	var cart: Dictionary = found[1]
+	while game.run.distance < cart.s - 6.0:
+		game.step(DT)
+	game.run.invincible = false
+	while not game.run.over and game.run.distance < cart.s + 2.0:
+		game.step(DT)
+	_check(game.run.crashed, "head-on into a wall cart is a crash")
 	game.free()
 
 

@@ -1,20 +1,23 @@
 class_name ChunkLayout
 extends Resource
 ## A hand-made obstacle pattern for one or more chunk kinds, tagged 1-5.
-## One string per row, one character per lane from left to right. Bridges and
-## splits have two lanes (the split's middle lane is the high route).
+## One string per row, one character per lane. Bridges, splits and gaps have
+## two (the high route and the lane that splits off get no obstacles). The lane
+## columns are shuffled each time a layout is used.
 ## A number after a space spaces that row further from the next one
 ## (1.0 = one row gap of running, the default is 1.25).
 ##   .  empty                 $  empty, with a line of coins
 ##   b  barrel   h  hurdle    j  barrel or hurdle
-##   r  rope     c  crates    k  cart     x  crates or cart
+##   r  rope     c  crates    k  cart (ramp)   w  cart (wall)
+##   x  crates or either cart
 ##   o  rolling barrel (a barrel where it cannot roll)
 ##   ?  any obstacle
 
 const CELLS := {
 	"b": ["barrel"], "h": ["hurdle"], "j": ["barrel", "hurdle"], "r": ["rope"],
-	"c": ["crates"], "k": ["cart"], "x": ["crates", "cart"], "o": ["rolling"],
-	"?": ["barrel", "hurdle", "rope", "crates", "cart", "rolling"],
+	"c": ["crates"], "k": ["cart"], "w": ["wall_cart"], "x": ["crates", "cart", "wall_cart"],
+	"o": ["rolling"],
+	"?": ["barrel", "hurdle", "rope", "crates", "cart", "wall_cart", "rolling"],
 }
 const OPEN := ".$"
 const DEFAULT_SPACING := 1.25
@@ -27,13 +30,7 @@ const MIN_SPACING := 0.8
 
 
 static func lane_count(kind: String) -> int:
-	return 2 if kind == "bridge" or kind == "split" else 3
-
-
-static func lanes_for(kind: String) -> Array[int]:
-	if lane_count(kind) == 2:
-		return [-1, 1]
-	return [-1, 0, 1]
+	return 2 if kind in ["bridge", "split", "gap_left", "gap_right"] else 3
 
 
 static func cells_of(row: String) -> String:

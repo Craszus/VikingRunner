@@ -13,6 +13,8 @@ const KINDS := {
 	"split": {"length": 60.0, "turn": 0.0, "rise": 0.0},
 	"merge": {"length": 30.0, "turn": 0.0, "rise": 0.0},
 	"fork": {"length": 94.0, "turn": 0.0, "rise": 0.0},
+	"gap_left": {"length": 60.0, "turn": 0.0, "rise": 0.0},
+	"gap_right": {"length": 60.0, "turn": 0.0, "rise": 0.0},
 }
 ## Merge: one lane between these offsets (8 m, under 1 s of running).
 const SINGLE_FROM := 11.0
@@ -33,7 +35,16 @@ const EXIT_CROSS_DEGREES := 60.0
 const EXIT_CROSS_HEIGHT := 9.0
 const FORK_SLOPE_LENGTH := 30.0
 const FORK_STUB := 160.0
-## Split: the high route in the middle lane.
+## Gap: an outer lane swings this far further out, runs on its own with a
+## hole to jump over, then joins the road again.
+const GAP_DRIFT := 1.5
+const GAP_OUT_FROM := 6.0
+const GAP_OUT_TO := 16.0
+const GAP_IN_FROM := 44.0
+const GAP_IN_TO := 54.0
+const HOLE_FROM := 28.5
+const HOLE_TO := 31.5
+## Split: the high route, in one of the lanes.
 const HIGH := 2.5
 const HIGH_FROM := 6.0
 const HIGH_TOP := 16.0
@@ -54,11 +65,13 @@ var crosses := false ## fork: the road not taken passes over ours
 var chosen := false ## fork: the player has taken a branch
 var _stubs := {} ## fork: road drawn past each branch until the real track exists
 var _others := {} ## fork: the road shown past the branch not taken
+var high_lane := 0 ## split: the lane with the high route
 var _lane_width := 2.5
 var _content := Node3D.new()
 
 
 func setup(chunk_kind: String, lane_width: float) -> void:
+	_lane_width = lane_width
 	kind = chunk_kind
 	length = KINDS[kind].length
 	add_child(path)
@@ -67,8 +80,6 @@ func setup(chunk_kind: String, lane_width: float) -> void:
 	else:
 		_build_ground(lane_width)
 	path.curve = _make_curve()
-	if kind == "split":
-		_build_high_route()
 	add_child(_content)
 
 
@@ -91,7 +102,7 @@ func local_frame(offset: float) -> Transform3D:
 
 ## Height of the walkable surface above the centre line.
 func floor_height(offset: float, lane: int) -> float:
-	if kind != "split" or lane != 0 or offset < HIGH_FROM or offset > HIGH_TO:
+	if kind != "split" or lane != high_lane or offset < HIGH_FROM or offset > HIGH_TO:
 		return 0.0
 	if offset < HIGH_TOP:
 		return HIGH * inverse_lerp(HIGH_FROM, HIGH_TOP, offset)
@@ -103,6 +114,61 @@ func floor_height(offset: float, lane: int) -> float:
 ## Sideways position of a lane. A bridge has two lanes at half the spacing.
 func lane_x(lane: int, lane_width: float) -> float:
 	return lane * lane_width * (0.5 if kind == "bridge" else 1.0)
+
+
+## Like lane_x, but follows the lane that splits off on a gap chunk.
+func lane_x_at(lane: int, lane_width: float, offset: float) -> float:
+	var x := lane_x(lane, lane_width)
+	if lane != 0 and lane == gap_side():
+		x += lane * drift(offset)
+	return x
+
+
+## Gap chunk: -1 or 1 for the lane that splits off, 0 on other chunks.
+func gap_side() -> int:
+	return {"gap_left": -1, "gap_right": 1}.get(kind, 0)
+
+
+## Extra sideways distance of the lane that splits off.
+func drift(offset: float) -> float:
+	if gap_side() == 0:
+		return 0.0
+	return GAP_DRIFT * (smoothstep(GAP_OUT_FROM, GAP_OUT_TO, offset) - smoothstep(GAP_IN_FROM, GAP_IN_TO, offset))
+
+
+## The lane that split off has open air on both sides here.
+func separated(offset: float) -> bool:
+	return drift(offset) > 0.6
+
+
+func in_hole(offset: float, lane: int) -> bool:
+	return lane != 0 and lane == gap_side() and offset > HOLE_FROM and offset < HOLE_TO
+
+
+## Lanes that layout rows use: not the high route or the lane that splits off.
+func layout_lanes() -> Array[int]:
+	var lanes: Array[int] = [-1, 0, 1]
+	if kind == "bridge":
+		lanes.erase(0)
+	if kind == "split":
+		lanes.erase(high_lane)
+	if gap_side() != 0:
+		lanes.erase(gap_side())
+	return lanes
+
+
+## Split: puts the high route in a lane. Built with the content, since the lane
+## changes every time the chunk is used.
+func set_high_lane(lane: int) -> void:
+	high_lane = lane
+	var points: Array[float] = [HIGH_FROM, HIGH_TOP, HIGH_END, HIGH_TO]
+	var x := lane_x(lane, _lane_width)
+	for i in 3:
+		var a := Vector3(x, floor_height(points[i], lane), -points[i])
+		var b := Vector3(x, floor_height(points[i + 1], lane), -points[i + 1])
+		var slab := Shapes.box(Vector3(2.3, 0.3, a.distance_to(b)), Shapes.LINE)
+		slab.transform = Transform3D(Basis.looking_at(b - a), (a + b) * 0.5 - Vector3(0.0, 0.15, 0.0))
+		_content.add_child(slab)
 
 
 ## Points the fork towards a branch. Can be changed until choose().
@@ -232,6 +298,7 @@ func remove_obstacles(matching: Callable) -> void:
 
 func clear_content() -> void:
 	gate = {}
+	high_lane = 0
 	obstacles.clear()
 	coins.clear()
 	chosen = false
@@ -244,7 +311,7 @@ func clear_content() -> void:
 
 func add_obstacle(obstacle_kind: String, offset: float, lane: int, lane_width: float) -> Dictionary:
 	var node := ObstacleTypes.build(obstacle_kind)
-	var x := lane_x(lane, lane_width)
+	var x := lane_x_at(lane, lane_width, offset)
 	node.transform = local_frame(offset).translated_local(Vector3(x, 0.0, 0.0))
 	_content.add_child(node)
 	var o := {"kind": obstacle_kind, "s": start_s + offset, "lane": lane, "x": x, "hit": false, "branch": side,
@@ -307,7 +374,7 @@ func _add_street(offset: float, from: int, lane_width: float) -> void:
 
 func add_coin(offset: float, lane: int, lane_width: float, lift := 0.0) -> void:
 	var node := Shapes.cylinder(0.3, 0.08, Shapes.COIN)
-	var x := lane_x(lane, lane_width)
+	var x := lane_x_at(lane, lane_width, offset)
 	var y := floor_height(offset, lane) + lift
 	node.transform = local_frame(offset).translated_local(Vector3(x, y + 0.8, 0.0))
 	node.rotate_object_local(Vector3.RIGHT, PI / 2.0)
@@ -332,6 +399,9 @@ func _width_at(offset: float, lane_width: float) -> float:
 
 
 func _build_ground(lane_width: float) -> void:
+	if gap_side() != 0:
+		_build_gap_ground(lane_width)
+		return
 	var full := func(o: float) -> float: return _width_at(o, lane_width)
 	_add_strip(func(_o: float) -> float: return 0.0, full, 0.0, Shapes.GROUND)
 	var line := func(_o: float) -> float: return 0.08
@@ -344,6 +414,26 @@ func _build_ground(lane_width: float) -> void:
 			_add_strip(x, line, 0.01, Shapes.LINE)
 	# A cross bar at every chunk start makes speed readable on flat colours.
 	var bar := Shapes.box(Vector3(_width_at(0.0, lane_width), 0.02, 0.4), Shapes.LINE)
+	bar.position = Vector3(0.0, 0.01, -0.2)
+	add_child(bar)
+
+
+## Two lanes of road, and the outer lane on its own with a hole in it.
+func _build_gap_ground(lane_width: float) -> void:
+	var out := gap_side()
+	var lane_width_of := func(_o: float) -> float: return lane_width
+	_add_strip(func(_o: float) -> float: return -out * lane_width * 0.5,
+		func(_o: float) -> float: return lane_width * 2.0, 0.0, Shapes.GROUND)
+	var outer := func(o: float) -> float: return out * (lane_width + drift(o))
+	_add_strip(outer, lane_width_of, 0.0, Shapes.GROUND, 0.0, HOLE_FROM)
+	_add_strip(outer, lane_width_of, 0.0, Shapes.GROUND, HOLE_TO, length)
+	var line := func(_o: float) -> float: return 0.08
+	for x: float in [-0.5, 0.5]:
+		_add_strip(func(_o: float) -> float: return x * lane_width, line, 0.01, Shapes.LINE)
+	# Dark edges make the hole easy to read from far away.
+	for edge: float in [HOLE_FROM - 0.3, HOLE_TO]:
+		_add_strip(outer, lane_width_of, 0.012, Shapes.HOLE_EDGE, edge, edge + 0.3)
+	var bar := Shapes.box(Vector3(lane_width * 3.0, 0.02, 0.4), Shapes.LINE)
 	bar.position = Vector3(0.0, 0.01, -0.2)
 	add_child(bar)
 
@@ -379,24 +469,17 @@ func _bridge_blend(offset: float) -> float:
 	return clampf(minf(offset, length - offset) / TAPER, 0.0, 1.0)
 
 
-func _build_high_route() -> void:
-	var points: Array[float] = [HIGH_FROM, HIGH_TOP, HIGH_END, HIGH_TO]
-	for i in 3:
-		var a := Vector3(0.0, floor_height(points[i], 0), -points[i])
-		var b := Vector3(0.0, floor_height(points[i + 1], 0), -points[i + 1])
-		var slab := Shapes.box(Vector3(2.3, 0.3, a.distance_to(b)), Shapes.LINE)
-		slab.transform = Transform3D(Basis.looking_at(b - a), (a + b) * 0.5 - Vector3(0.0, 0.15, 0.0))
-		add_child(slab)
-
-
-func _add_strip(center_x: Callable, width: Callable, y: float, color: Color) -> void:
+func _add_strip(center_x: Callable, width: Callable, y: float, color: Color,
+		from := 0.0, to := -1.0) -> void:
+	if to < 0.0:
+		to = length
 	var st := SurfaceTool.new()
 	st.begin(Mesh.PRIMITIVE_TRIANGLES)
 	st.set_normal(Vector3.UP)
-	var steps := int(length)
+	var steps := maxi(1, int(to - from))
 	for i in steps:
-		var oa := length * i / steps
-		var ob := length * (i + 1) / steps
+		var oa := lerpf(from, to, float(i) / steps)
+		var ob := lerpf(from, to, float(i + 1) / steps)
 		var a := local_frame(oa)
 		var b := local_frame(ob)
 		var wa: float = width.call(oa)

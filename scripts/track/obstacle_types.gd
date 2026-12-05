@@ -8,6 +8,7 @@ const DATA := {
 	"crates": {"y_min": 0.0, "y_max": 2.5, "depth": 1.5},
 	"cart": {"y_min": 0.0, "y_max": 1.8, "depth": 3.0},
 	"rolling": {"y_min": 0.0, "y_max": 0.9, "depth": 0.9},
+	"wall_cart": {"y_min": 0.0, "y_max": 1.8, "depth": 3.0},
 }
 
 ## Cart: a ramp on the side facing the player leads up onto the roof.
@@ -22,8 +23,8 @@ const ROLL_RADIUS := 0.45
 ## Barrels and carts that come out of a side street: they are in their lane
 ## this long before the player gets there.
 const ENTER_DONE := 1.2
-const ENTER_SPEED := {"barrel": 7.0, "cart": 6.0}
-const CAN_ENTER := ["barrel", "cart"]
+const ENTER_SPEED := {"barrel": 7.0, "cart": 6.0, "wall_cart": 6.0}
+const CAN_ENTER := ["barrel", "cart", "wall_cart"]
 
 
 ## Height of the cart surface at distance d from the cart's centre (d < 0 is
@@ -80,6 +81,19 @@ static func build(kind: String) -> Node3D:
 			var m := Shapes.box(Vector3(2.2, 2.5, 1.5), Shapes.BLOCK)
 			m.position.y = 1.25
 			root.add_child(m)
+		"wall_cart":
+			# A cart with a high plank wall on the side facing the player: no way up.
+			var body := Shapes.box(Vector3(2.2, CART_HEIGHT, CART_HALF * 2.0), Shapes.BLOCK)
+			body.position.y = CART_HEIGHT * 0.5
+			root.add_child(body)
+			var wall := Shapes.box(Vector3(2.3, CART_HEIGHT + 0.2, 0.15), Shapes.BLOCK.darkened(0.35))
+			wall.position = Vector3(0.0, (CART_HEIGHT + 0.2) * 0.5, CART_HALF + 0.05)
+			root.add_child(wall)
+			for x: float in [-0.6, 0.6]:
+				var plank := Shapes.box(Vector3(0.12, CART_HEIGHT + 0.2, 0.05), Shapes.BLOCK.darkened(0.55))
+				plank.position = Vector3(x, (CART_HEIGHT + 0.2) * 0.5, CART_HALF + 0.14)
+				root.add_child(plank)
+			_add_wheels(root)
 		"cart":
 			var body := Shapes.box(Vector3(2.2, CART_HEIGHT, CART_HALF * 2.0), Shapes.BLOCK)
 			body.position.y = CART_HEIGHT * 0.5
@@ -89,12 +103,7 @@ static func build(kind: String) -> Node3D:
 			ramp.position = Vector3(0.0, CART_HEIGHT * 0.5, CART_HALF + CART_RAMP * 0.5)
 			ramp.rotation.x = slope.angle()
 			root.add_child(ramp)
-			for side: float in [-1.0, 1.0]:
-				for end: float in [-1.0, 1.0]:
-					var wheel := Shapes.cylinder(0.35, 0.15, Shapes.BLOCK.darkened(0.6))
-					wheel.position = Vector3(side * 1.15, 0.35, end * 1.0)
-					wheel.rotation.z = PI / 2.0
-					root.add_child(wheel)
+			_add_wheels(root)
 		"rolling":
 			# Spinner turns about X while the barrel rolls along the track.
 			var spinner := Node3D.new()
@@ -106,3 +115,12 @@ static func build(kind: String) -> Node3D:
 			var band := Shapes.box(Vector3(1.62, 0.12, 0.92), Shapes.HAZARD.darkened(0.4))
 			spinner.add_child(band)
 	return root
+
+
+static func _add_wheels(root: Node3D) -> void:
+	for side: float in [-1.0, 1.0]:
+		for end: float in [-1.0, 1.0]:
+			var wheel := Shapes.cylinder(0.35, 0.15, Shapes.BLOCK.darkened(0.6))
+			wheel.position = Vector3(side * 1.15, 0.35, end * 1.0)
+			wheel.rotation.z = PI / 2.0
+			root.add_child(wheel)

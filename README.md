@@ -18,6 +18,8 @@ Hindrene kommer fra håndlagde mønstre i `config/chunk_layouts/*.tres` (3–6 p
 
 Debugpanel (F1 / tre fingre): FPS, draw calls, udødelig, lås fart, tving banetype/hinder/vanskelighet, «Port nå», frø-felt (samme frø = samme bane). Valgene beholdes ved restart.
 
+Variasjon: kolonnene i hvert mønster stokkes hver gang, så hindrene havner i alle filer. Tønner og vogner fra sidegater kan rulle over flere filer før de stopper. Vogn med vegg (mørke planker foran) kan ikke klatres; rett forfra = krasj. Forhøyningen i delt vei kan ligge i hvilken som helst fil. Ny banetype «gap»: en ytterfil skiller seg ut fra veien, har et hull du må hoppe over, og kobler seg inn igjen. Styrer du over mellomrommet, faller du.
+
 ## Bygg
 Android (APK, debug-signert): `godot --headless --path . --export-debug Android build/VikingRunner.apk`
 Windows: `godot --headless --path . --export-release Windows build/VikingRunner.exe`

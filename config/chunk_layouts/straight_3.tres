@@ -6,4 +6,4 @@
 script = ExtResource("1")
 chunk_kinds = PackedStringArray("straight")
 difficulty = 3
-rows = PackedStringArray("k$.", ".k$", "$.k 1.5", "kx$")
+rows = PackedStringArray("k$.", ".w$", "$.k 1.5", "wx$")

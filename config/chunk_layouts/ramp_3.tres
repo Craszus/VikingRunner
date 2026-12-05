@@ -6,4 +6,4 @@
 script = ExtResource("1")
 chunk_kinds = PackedStringArray("ramp_up", "ramp_down")
 difficulty = 3
-rows = PackedStringArray("jx$", "$rk")
+rows = PackedStringArray("jx$", "$rw")
