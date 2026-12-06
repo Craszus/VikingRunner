@@ -86,7 +86,9 @@ static func coin() -> MeshInstance3D:
 		var node: MeshInstance3D = _coin_pool.pop_back()
 		node.visible = true
 		return node
-	return cylinder(0.3, 0.08, COIN)
+	var made := cylinder(0.3, 0.08, COIN)
+	made.cast_shadow = GeometryInstance3D.SHADOW_CASTING_SETTING_OFF
+	return made
 
 
 ## Back to the pool; the caller has taken it out of the tree.

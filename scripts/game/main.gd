@@ -744,4 +744,11 @@ func _build_environment() -> void:
 	sun.rotation_degrees = Vector3(-28.0, 150.0, 0.0)
 	sun.light_color = Color(1.0, 0.84, 0.62)
 	sun.light_energy = 1.05
+	# Shadows near the runner only: rails and posts fall across the planks.
+	sun.shadow_enabled = true
+	sun.directional_shadow_mode = DirectionalLight3D.SHADOW_ORTHOGONAL
+	sun.directional_shadow_max_distance = 35.0
+	sun.directional_shadow_fade_start = 0.7
+	sun.shadow_bias = 0.06
+	sun.shadow_normal_bias = 1.5
 	add_child(sun)

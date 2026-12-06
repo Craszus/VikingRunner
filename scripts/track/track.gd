@@ -46,6 +46,7 @@ var _next_row_s := 0.0
 var _heading := 0.0
 var _lane_last := {-1: -INF, 0: -INF, 1: -INF} ## s of the latest obstacle per lane
 var _height := 0.0
+var _since_fork := 99 ## chunks spawned since the latest fork
 
 
 func setup(game_tuning: GameTuning, seed_value: int) -> void:
@@ -270,6 +271,11 @@ func _spawn(speed: float) -> void:
 	_next_s += chunk.length
 	_next_transform = chunk.end_transform()
 	_fill(chunk, speed)
+	chunk.add_rails()
+	# No crags where the road not taken at a fork sweeps off to the side.
+	_since_fork = 0 if kind == "fork" else _since_fork + 1
+	if _since_fork > 4:
+		chunk.add_scenery(roundi(chunk.start_s))
 
 
 ## Plans kinds ahead of spawning so a chunk knows what comes after it.
