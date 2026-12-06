@@ -1,32 +1,61 @@
 class_name UiTheme
-## One look for every menu and the HUD (docs/references/ui_*.jpg): wooden
-## plank panels with iron rune strips, a carved header board, rope-wrapped
-## button bars with bronze medallions, and gold carved letters.
+## One look for every menu and the HUD ("Fjordglass"): painted key art, dark
+## glass panels with a light rim, large rounded buttons with a darker lip
+## (gold for the way on, blue for the rest, clear glass for the way out),
+## painted icons and bold round letters.
 ##
-## Everything is drawn from one painted atlas (textures/ui/ui_atlas.png, made
-## by tools/make_ui_textures.py; UiAtlas says where each piece lies) and one
-## font (fonts/viking_carve.fnt, made by tools/make_ui_font.py). The pieces
-## are nine-slices (UiSliceBox), so panels and buttons take any size.
+## The letters are Nunito (fonts/, SIL Open Font License), drawn at the
+## size of the screen (not as a distance field: these font files have
+## overlapping outlines, which a distance field shows as holes). The
+## icons and the button faces lie in one atlas (textures/ui/ui_atlas.png,
+## made by tools/make_ui_textures.py; UiAtlas says where each piece lies).
+## Everything is laid out in units of 1/720 of the screen's short side.
 
-## The font's letters are painted gold: a colour here tints that gold.
-const GOLD := Color(1.0, 1.0, 1.0)
-const TEXT := Color(1.0, 0.97, 0.9)
-const DIM := Color(0.88, 0.83, 0.76)
-const DANGER := Color(0.85, 0.22, 0.18)
-const CARVED := Color(0.42, 0.25, 0.13) ## letters cut into wood
-const INK := Color(0.45, 0.27, 0.14) ## letters on parchment
-const PANEL := Color(0.11, 0.09, 0.08, 0.88)
-const OFF := Color(0.74, 0.72, 0.72) ## what cannot be used
+const TEXT := Color(1.0, 1.0, 1.0)
+const DIM := Color(0.69, 0.77, 0.87)
+const GOLD := Color(1.0, 0.784, 0.25)
+const GOOD := Color(0.47, 0.92, 0.63)
+const TEAL := Color(0.38, 0.94, 1.0)
+const DANGER := Color(1.0, 0.47, 0.35)
+const NAVY := Color(0.047, 0.094, 0.172)
+const INK := Color(0.04, 0.08, 0.14) ## shadows and outlines of letters
+const RIM := Color(1.0, 1.0, 1.0, 0.24) ## the light edge of glass
 
-const BUTTON_HEIGHT := 84.0
-const PRIMARY_HEIGHT := 94.0
-const BAR_SHRINK := 7.0 ## the bar of a button is this much lower than its medallion, top and bottom
+const BUTTON_HEIGHT := 70.0
+const PRIMARY_HEIGHT := 86.0
+const DROP := 5.0 ## how far a button's face goes down when pressed
+
+## kind of button: [face, face when pressed, outline of its letters]
+const KINDS := {
+	"primary": ["b_primary", "b_primary_down", Color(0.43, 0.2, 0.0)],
+	"secondary": ["b_secondary", "b_secondary_down", Color(0.055, 0.17, 0.39)],
+	"glass": ["b_glass", "b_glass_down", Color(0.04, 0.08, 0.14, 0.0)],
+}
+const SHINE := "
+shader_type canvas_item;
+// A band of light that crosses the face of a button every few seconds.
+uniform vec2 size = vec2(400.0, 100.0);
+uniform float radius = 27.0;
+void fragment() {
+	vec2 p = UV * size;
+	vec2 half_size = size * 0.5;
+	vec2 q = abs(p - half_size) - half_size + radius;
+	float inside = smoothstep(0.5, -0.5, length(max(q, 0.0)) - radius);
+	float along = (p.x + p.y * 0.6) / (size.x + size.y * 0.6);
+	float at = fract(TIME / 3.4) * 2.6 - 0.3;
+	float band = smoothstep(0.11, 0.0, abs(along - at));
+	COLOR = vec4(1.0, 1.0, 0.92, band * 0.42 * inside);
+}
+"
 
 static var _theme: Theme
 static var _atlas: Texture2D
 static var _font: Font
+static var _black: Font
+static var _wide_black: FontVariation
 static var _pieces := {}
 static var _boxes := {}
+static var _shine: Shader
 
 
 static func atlas() -> Texture2D:
@@ -45,18 +74,33 @@ static func piece(name: String) -> AtlasTexture:
 	return _pieces[name]
 
 
+## The letters of running text.
 static func font() -> Font:
 	if _font == null:
-		var f: FontFile = load("res://fonts/viking_carve.fnt")
-		# Anything the carved font has no letter for is drawn with the engine's own.
-		f.fallbacks = [ThemeDB.fallback_font]
-		_font = f
+		_font = load("res://fonts/Nunito-ExtraBold.ttf")
 	return _font
 
 
+## The heaviest letters: headings, buttons and numbers.
+static func black() -> Font:
+	if _black == null:
+		_black = load("res://fonts/Nunito-Black.ttf")
+	return _black
+
+
+## Headings in capitals: the heavy letters with a little air between them.
+static func heading_font() -> Font:
+	if _wide_black == null:
+		_wide_black = FontVariation.new()
+		_wide_black.base_font = black()
+		_wide_black.spacing_glyph = 2
+	return _wide_black
+
+
 ## The largest size up to `size` at which `text` is no wider than `width`.
-static func fit_size(text: String, width: float, size: int) -> int:
-	var wide := font().get_string_size(text, HORIZONTAL_ALIGNMENT_LEFT, -1, size).x
+static func fit_size(text: String, width: float, size: int, with: Font = null) -> int:
+	var f := with if with != null else black()
+	var wide := f.get_string_size(text, HORIZONTAL_ALIGNMENT_LEFT, -1, size).x
 	return size if wide <= width else maxi(12, floori(size * width / wide))
 
 
@@ -74,59 +118,48 @@ static func safe_insets(viewport: Viewport) -> Vector4:
 		maxf(window.x - safe.end.x, 0.0) * k.x, maxf(window.y - safe.end.y, 0.0) * k.y)
 
 
-## A plain rounded box (the HUD's small plates).
-static func box(color: Color, radius := 14, border := Color.TRANSPARENT, pad := 18) -> StyleBoxFlat:
+## Dark glass: a see-through navy plate with a light rim and a soft shadow.
+static func glass(radius := 30, alpha := 0.7, rim := RIM, shadow := 18, pad := 0.0) -> StyleBoxFlat:
 	var s := StyleBoxFlat.new()
-	s.bg_color = color
+	s.bg_color = Color(NAVY, alpha)
 	s.set_corner_radius_all(radius)
-	if border.a > 0.0:
-		s.border_color = border
-		s.set_border_width_all(3)
-	s.content_margin_left = pad
-	s.content_margin_right = pad
-	s.content_margin_top = pad * 0.6
-	s.content_margin_bottom = pad * 0.6
+	s.corner_detail = 10
+	s.anti_aliasing_size = 0.8
+	if rim.a > 0.0:
+		s.border_color = rim
+		s.set_border_width_all(2)
+	if shadow > 0:
+		s.shadow_color = Color(0, 0, 0, 0.3)
+		s.shadow_size = shadow
+		s.shadow_offset = Vector2(0, shadow * 0.4)
+	s.set_content_margin_all(pad)
 	return s
 
 
-## The wooden plank panel: iron rune strips down the sides, an iron band
-## along the bottom. Its planks repeat downwards, so it can be any height.
-static func panel_box() -> UiSliceBox:
-	if not _boxes.has("panel"):
-		var s := UiSliceBox.make("panel", Vector4(84, UiAtlas.PANEL_TOP, 84, UiAtlas.PANEL_BOTTOM), 0.74)
-		s.tile_v = true
-		s.tile_h = true
-		s.modulate = Color(0.93, 0.89, 0.87)
-		_boxes["panel"] = s.pad(76, 46, 76, 90)
-	return _boxes["panel"]
+## A plain rounded box of one colour.
+static func box(color: Color, radius := 14, border := Color.TRANSPARENT, pad := 18.0) -> StyleBoxFlat:
+	var s := StyleBoxFlat.new()
+	s.bg_color = color
+	s.set_corner_radius_all(radius)
+	s.corner_detail = 10
+	s.anti_aliasing_size = 0.8
+	if border.a > 0.0:
+		s.border_color = border
+		s.set_border_width_all(2)
+	s.content_margin_left = pad
+	s.content_margin_right = pad
+	s.content_margin_top = pad * 0.5
+	s.content_margin_bottom = pad * 0.5
+	return s
 
 
-## The carved header board with its two iron bands.
-static func header_box() -> UiSliceBox:
-	if not _boxes.has("header"):
-		var s := UiSliceBox.make("header", Vector4(190, 0, 190, 0))
-		s.fit_height = true
-		_boxes["header"] = s
-	return _boxes["header"]
-
-
-## The dark bar wrapped in rope that buttons are.
-static func bar_box() -> UiSliceBox:
-	if not _boxes.has("bar"):
-		var s := UiSliceBox.make("button", Vector4(110, 0, 110, 0))
-		s.fit_height = true
-		s.shrink = BAR_SHRINK
-		_boxes["bar"] = s
-	return _boxes["bar"]
-
-
-## The bronze groove of sliders and switches.
-static func groove_box() -> UiSliceBox:
-	if not _boxes.has("groove"):
-		var s := UiSliceBox.make("groove", Vector4(96, 0, 96, 0))
-		s.fit_height = true
-		_boxes["groove"] = s
-	return _boxes["groove"]
+## The face of a button of a kind (KINDS, or "disabled"), up or down.
+static func face(name: String) -> UiSliceBox:
+	if not _boxes.has(name):
+		var lip := 0.0 if name.begins_with("b_glass") else float(UiAtlas.LIP)
+		var edge := UiAtlas.PAD + UiAtlas.RADIUS + 2.0
+		_boxes[name] = UiSliceBox.make(name, Vector4(edge, edge, edge, edge + lip), UiAtlas.PAD)
+	return _boxes[name]
 
 
 static func get_theme() -> Theme:
@@ -134,75 +167,44 @@ static func get_theme() -> Theme:
 		return _theme
 	var t := Theme.new()
 	t.default_font = font()
-	t.default_font_size = 30
+	t.default_font_size = 24
 	t.set_color("font_color", "Label", TEXT)
-	t.set_color("font_shadow_color", "Label", Color(0, 0, 0, 0.55))
+	t.set_color("font_shadow_color", "Label", Color(INK, 0.5))
+	t.set_color("font_outline_color", "Label", INK)
 	t.set_constant("shadow_offset_x", "Label", 0)
-	t.set_constant("shadow_offset_y", "Label", 3)
-
-	var bar := bar_box()
-	t.set_stylebox("normal", "Button", bar)
-	t.set_stylebox("hover", "Button", bar.tinted(Color(1.14, 1.12, 1.08)))
-	t.set_stylebox("pressed", "Button", bar.tinted(Color(0.78, 0.74, 0.7)))
-	t.set_stylebox("disabled", "Button", bar.tinted(Color(0.62, 0.62, 0.64, 0.9)))
+	t.set_constant("shadow_offset_y", "Label", 2)
+	t.set_font("font", "Button", black())
+	t.set_font_size("font_size", "Button", 30)
 	t.set_stylebox("focus", "Button", StyleBoxEmpty.new())
-	for state in ["font_color", "font_hover_color", "font_focus_color", "font_hover_pressed_color"]:
-		t.set_color(state, "Button", GOLD)
-	t.set_color("font_pressed_color", "Button", Color(0.86, 0.8, 0.72))
-	t.set_color("font_disabled_color", "Button", OFF)
-	t.set_font_size("font_size", "Button", 44)
-
-	t.set_stylebox("panel", "PanelContainer", panel_box())
-	var none := StyleBoxEmpty.new()
-	t.set_stylebox("panel", "ScrollContainer", none)
+	t.set_stylebox("panel", "PanelContainer", glass(30, 0.72, RIM, 22))
+	t.set_stylebox("panel", "ScrollContainer", StyleBoxEmpty.new())
 	_theme = t
 	return t
 
 
-## A soft round dot, drawn in code (the HUD's hearts and rune marks).
-static func _dot(color: Color, size: int) -> ImageTexture:
-	var img := Image.create(size, size, false, Image.FORMAT_RGBA8)
-	var r := size * 0.5
-	for y in size:
-		for x in size:
-			var d := Vector2(x + 0.5 - r, y + 0.5 - r).length()
-			img.set_pixel(x, y, Color(color, clampf(r - d, 0.0, 1.0)))
-	return ImageTexture.create_from_image(img)
-
-
-## Letters cut into the header board: dark, with the light catching the lower edge.
-static func carved(text: String, size := 64) -> Label:
-	var l := Label.new()
-	l.text = text
-	l.horizontal_alignment = HORIZONTAL_ALIGNMENT_CENTER
-	l.vertical_alignment = VERTICAL_ALIGNMENT_CENTER
-	l.add_theme_font_size_override("font_size", size)
-	l.add_theme_color_override("font_color", CARVED)
-	l.add_theme_color_override("font_shadow_color", Color(1.0, 0.9, 0.7, 0.4))
-	l.add_theme_constant_override("shadow_offset_y", 2)
-	return l
-
-
-## A big gold heading inside a panel.
-static func title(text: String, size := 64) -> Label:
-	var l := label(text, size, GOLD)
-	l.add_theme_constant_override("shadow_offset_y", 4)
-	return l
-
-
-static func label(text: String, size := 30, color := TEXT) -> Label:
+static func label(text: String, size := 24, color := TEXT, heavy := false) -> Label:
 	var l := Label.new()
 	l.text = text
 	l.horizontal_alignment = HORIZONTAL_ALIGNMENT_CENTER
 	l.add_theme_font_size_override("font_size", size)
 	l.add_theme_color_override("font_color", color)
+	if heavy:
+		l.add_theme_font_override("font", black())
 	return l
 
 
-## A picture from the atlas at a size of its own.
-static func icon(name: String, size: Vector2) -> TextureRect:
+## A heading in the heavy letters.
+static func title(text: String, size := 45, color := TEXT) -> Label:
+	var l := label(text, size, color)
+	l.add_theme_font_override("font", heading_font())
+	l.add_theme_constant_override("shadow_offset_y", 3)
+	return l
+
+
+## A picture from the atlas (or any texture) at a size of its own.
+static func icon(name: Variant, size: Vector2) -> TextureRect:
 	var r := TextureRect.new()
-	r.texture = piece(name)
+	r.texture = piece(name) if name is String else name
 	r.expand_mode = TextureRect.EXPAND_IGNORE_SIZE
 	r.stretch_mode = TextureRect.STRETCH_KEEP_ASPECT_CENTERED
 	r.custom_minimum_size = size
@@ -210,59 +212,111 @@ static func icon(name: String, size: Vector2) -> TextureRect:
 	return r
 
 
-## A rope-wrapped bar with a bronze medallion on its left (`medal`: a piece
-## of the atlas, "m_..."; "" for none) and gold carved letters.
-static func button(text: String, action: Callable, medal := "", primary := false) -> Button:
+## A button of a kind (KINDS) with a picture from the atlas on its left
+## (`picture`; "" for none).
+static func button(text: String, action: Callable, picture := "", kind := "secondary") -> Button:
 	var b := Button.new()
 	b.text = text
 	b.pressed.connect(func() -> void: Sound.play("click"))
 	b.pressed.connect(action)
-	dress(b, medal, primary)
+	dress(b, picture, kind)
 	return b
 
 
 static func _fit_text(b: Button) -> void:
 	var s := b.get_theme_stylebox("normal")
-	var size := fit_size(b.text, b.size.x - s.content_margin_left - s.content_margin_right - 10.0, b.get_meta("base_size", 36))
+	var size := fit_size(b.text, b.size.x - s.content_margin_left - s.content_margin_right - 4.0, b.get_meta("base_size", 30))
 	if b.get_theme_font_size("font_size") != size:
 		b.add_theme_font_size_override("font_size", size)
+	b.pivot_offset = b.size * 0.5
+
+
+## Pressing: the button gets a little smaller and its face goes down on the lip.
+static func _press(b: Button, down: bool) -> void:
+	if not b.is_inside_tree() or b.disabled:
+		return
+	if b.has_meta("tween"):
+		var old: Tween = b.get_meta("tween")
+		if old != null and old.is_valid():
+			old.kill()
+	var tween := b.create_tween()
+	b.set_meta("tween", tween)
+	if down:
+		tween.tween_property(b, "scale", Vector2.ONE * 0.96, 0.06)
+	else:
+		tween.tween_property(b, "scale", Vector2.ONE, 0.22).set_trans(Tween.TRANS_BACK).set_ease(Tween.EASE_OUT)
+	var picture := b.get_node_or_null("Picture") as Control
+	if picture != null:
+		var rest: float = picture.get_meta("rest")
+		picture.offset_top = rest + (DROP if down else 0.0)
+		picture.offset_bottom = picture.offset_top + picture.get_meta("tall")
 
 
 ## Gives a button (also one made elsewhere, as the updater's) the look.
-static func dress(b: Button, medal := "", primary := false) -> void:
-	var height := PRIMARY_HEIGHT if primary else BUTTON_HEIGHT
+static func dress(b: Button, picture := "", kind := "secondary", height := 0.0) -> void:
+	if height <= 0.0:
+		height = PRIMARY_HEIGHT if kind == "primary" else BUTTON_HEIGHT
 	b.custom_minimum_size = Vector2(0, height)
 	b.focus_mode = Control.FOCUS_NONE
 	b.clip_text = true
+	b.set_meta("kind", kind)
 	if not b.has_meta("base_size"):
-		b.set_meta("base_size", 50 if primary else 44)
-	# The words are made smaller if they would not fit on the bar.
+		b.set_meta("base_size", int(height * 0.44))
 	if not b.has_meta("fits"):
+		# The words are made smaller if they would not fit on the button.
 		b.set_meta("fits", true)
 		b.resized.connect(_fit_text.bind(b))
 		b.tree_entered.connect(_fit_text.bind(b))
-	var left := height * 0.38
-	if medal != "":
-		left = height + 2.0
-		var old := b.get_node_or_null("Medal")
-		if old != null:
-			old.free()
-		var m := TextureRect.new()
-		m.name = "Medal"
-		m.texture = piece(medal)
-		m.expand_mode = TextureRect.EXPAND_IGNORE_SIZE
-		m.stretch_mode = TextureRect.STRETCH_KEEP_ASPECT_CENTERED
-		m.mouse_filter = Control.MOUSE_FILTER_IGNORE
-		# A little larger than the bar, as in the reference.
-		var d := height + 4.0
-		m.set_anchors_preset(Control.PRESET_CENTER_LEFT)
-		m.offset_left = -4.0
-		m.offset_right = d - 4.0
-		m.offset_top = -d * 0.5
-		m.offset_bottom = d * 0.5
-		b.add_child(m)
-	for state in ["normal", "hover", "pressed", "disabled"]:
-		var s: UiSliceBox = get_theme().get_stylebox(state, "Button")
-		var own := s.tinted(s.modulate * (Color(1.12, 1.06, 0.96) if primary and state == "normal" else Color.WHITE))
-		own.pad(left, 6, height * 0.4, 8)
+		b.button_down.connect(_press.bind(b, true))
+		b.button_up.connect(_press.bind(b, false))
+	var lip := 0.0 if kind == "glass" else UiAtlas.LIP * UiAtlas.SCALE
+	var left := 18.0
+	var old := b.get_node_or_null("Picture")
+	if old != null:
+		old.free()
+	if picture != "":
+		var tall := (height - lip) * (0.46 if picture.begins_with("g_") else 0.66)
+		var p := icon(picture, Vector2(tall, tall))
+		p.name = "Picture"
+		p.set_anchors_preset(Control.PRESET_CENTER_LEFT)
+		p.offset_left = 18.0 + (height - lip) * 0.33 - tall * 0.5
+		p.offset_right = p.offset_left + tall
+		p.offset_top = -tall * 0.5 - lip * 0.5
+		p.offset_bottom = p.offset_top + tall
+		p.set_meta("rest", p.offset_top)
+		p.set_meta("tall", tall)
+		b.add_child(p)
+		left = 18.0 + (height - lip) * 0.66 + 6.0
+	var names: Array = KINDS[kind]
+	for state: String in ["normal", "hover", "pressed", "disabled"]:
+		var down := state == "pressed"
+		var own := face("b_disabled" if state == "disabled" else (names[1] if down else names[0])).copy()
+		if state == "hover":
+			own.modulate = Color(1.06, 1.06, 1.06)
+		own.padded(left, DROP if down and lip > 0.0 else 0.0, 18.0, lip - (DROP if down and lip > 0.0 else 0.0))
 		b.add_theme_stylebox_override(state, own)
+	b.add_theme_font_override("font", black())
+	for state: String in ["font_color", "font_hover_color", "font_focus_color", "font_pressed_color", "font_hover_pressed_color"]:
+		b.add_theme_color_override(state, TEXT)
+	b.add_theme_color_override("font_disabled_color", Color(0.87, 0.89, 0.91))
+	b.add_theme_color_override("font_outline_color", names[2])
+	b.add_theme_constant_override("outline_size", 0 if kind == "glass" else maxi(4, int(height * 0.07)))
+
+
+## A band of light that crosses the face of a button now and then (SPILL).
+static func shine(b: Button) -> void:
+	if _shine == null:
+		_shine = Shader.new()
+		_shine.code = SHINE
+	var lip := UiAtlas.LIP * UiAtlas.SCALE
+	var light := ColorRect.new()
+	light.name = "Shine"
+	light.mouse_filter = Control.MOUSE_FILTER_IGNORE
+	light.set_anchors_preset(Control.PRESET_FULL_RECT)
+	light.offset_bottom = -lip
+	var material := ShaderMaterial.new()
+	material.shader = _shine
+	material.set_shader_parameter("radius", UiAtlas.RADIUS * UiAtlas.SCALE)
+	light.material = material
+	light.resized.connect(func() -> void: material.set_shader_parameter("size", light.size))
+	b.add_child(light)

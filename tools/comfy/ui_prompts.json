@@ -1,0 +1,97 @@
+{
+ "key_wide": {
+  "size": "1920x1088",
+  "seed": 13,
+  "prompt": "Wide key art for a viking endless runner game. On the left third of the picture, a stocky cheerful viking hero with a big braided orange-red beard, an iron helmet with two short horns, a grey fur collar, brown leather tunic, a long dark cape and a round wooden shield with a black raven painted on it sprints toward the viewer along a long wooden pier over a calm misty fjord, dynamic running pose, determined grin, cape flying. Far behind him on the pier a big shaggy grey-green troll with a club chases him, small in the distance. A few golden glowing runes float above the pier. The right two thirds of the picture are calm and open: cold blue-grey fjord water, layered misty mountains with snow, dark pine trees, grass-roofed huts, a viking longship far away, golden morning sun low on the right with warm rays through the mist. Warm golden morning light on the pier planks, cool blue mist behind, vivid. 2D hand-painted digital illustration, visible painterly brush strokes, stylised rounded shapes, soft dark outlines, warm Nordic storybook charm like the games Oddmar and Valhalla comics, rich but harmonious colours, top-tier mobile game art. Absolutely no text, no letters, no logo, no watermark, no user interface."
+ },
+ "key_tall": {
+  "size": "1088x1920",
+  "seed": 22,
+  "prompt": "Tall vertical key art for a viking endless runner game. In the middle of the picture, a stocky cheerful viking hero with a big braided orange-red beard, an iron helmet with two short horns, a grey fur collar, brown leather tunic, a long dark cape and a round wooden shield with a black raven painted on it sprints straight toward the viewer along a long wooden pier that leads away into the distance over a calm misty fjord, dynamic running pose, determined grin, cape flying. Far behind him on the pier a big shaggy grey-green troll with a club chases him, small. Golden glowing runes float above the pier. The top quarter of the picture is calm open sky with soft clouds and a golden morning sun above layered misty blue-grey snowy mountains and dark pine trees. The bottom third of the picture is only the wooden planks of the pier in the foreground, empty. Warm golden morning light on the pier, cool mist behind, vivid. 2D hand-painted digital illustration, visible painterly brush strokes, stylised rounded shapes, soft dark outlines, warm Nordic storybook charm like the games Oddmar and Valhalla comics, rich but harmonious colours, top-tier mobile game art. Absolutely no text, no letters, no logo, no watermark, no user interface."
+ },
+ "logo": {
+  "size": "1536x768",
+  "seed": 74,
+  "prompt": "A mobile game logo that reads exactly \"VIKING RUNNER\" in two lines, \"VIKING\" on top and \"RUNNER\" below, in bold chunky rounded 3D cartoon letters, cream-white on top fading to warm gold at the bottom, with a thick dark navy outline and a soft drop shadow, a small horned viking helmet sitting on the letter V, glossy highlights, top-tier mobile game title logo, centered on a perfectly flat plain pure green background (#00FF00), no other text."
+ },
+ "map_wide": {
+  "size": "1920x1088",
+  "seed": 81,
+  "prompt": "A beautiful hand-painted fantasy overworld map for a viking mobile game level select screen, seen from above at a slight angle: a long Nordic coastline with deep blue fjords, a green meadow coast with tiny grass-roofed huts and piers on the left, a dark dense pine forest in the lower middle, tall snowy misty mountain peaks in the upper middle, rolling autumn heath hills in red, orange and gold on the right, and a distant golden glowing gate in the clouds at the far lower right. A winding dotted trail connects the regions from left to right. Soft clouds drift over the edges. Vivid, readable, charming. 2D hand-painted digital illustration, visible painterly brush strokes, stylised rounded shapes, soft dark outlines, warm Nordic storybook charm like the games Oddmar and Valhalla comics, rich but harmonious colours, top-tier mobile game art. Absolutely no text, no letters, no logo, no watermark, no user interface."
+ },
+ "map_tall": {
+  "size": "1088x1920",
+  "seed": 93,
+  "prompt": "A beautiful hand-painted fantasy overworld map for a viking mobile game level select screen, tall vertical picture, seen from above at a slight angle: one long tall island in a deep blue sea, stretching from the top of the picture to the bottom. At the top of the island tall snowy misty mountain peaks; below them on the left a green meadow coast with tiny grass-roofed huts and piers; in the middle a dark dense pine forest; further down rolling autumn heath hills in red, orange and gold; at the very bottom of the island a golden glowing gate. A winding dotted trail connects the regions. Soft clouds drift over the edges. Vivid, readable, charming. 2D hand-painted digital illustration, visible painterly brush strokes, stylised rounded shapes, soft dark outlines, warm Nordic storybook charm like the games Oddmar and Valhalla comics, rich but harmonious colours, top-tier mobile game art. Absolutely no text, no letters, no logo, no watermark, no user interface."
+ },
+ "ic_coin": {
+  "size": "768x768",
+  "seed": 61,
+  "prompt": "One single game icon: a thick shiny gold viking coin with a simple embossed knot pattern, seen slightly from the front, glossy hand-painted mobile game icon style with a dark outline and bright highlights, centered, large, on a perfectly flat plain pure green background (#00FF00). No text, no letters, no shadow on the background."
+ },
+ "ic_rune": {
+  "size": "768x768",
+  "seed": 60,
+  "prompt": "One single game icon: a small standing grey rune stone with one bright glowing golden rune symbol carved in it. Glossy hand-painted top-tier mobile game icon style, chunky rounded shapes, thick dark navy outline, bright highlights, saturated colours. Centered, large, alone on a perfectly flat plain pure green background (#00FF00), evenly lit, no shadow on the background, no text, no letters."
+ },
+ "ic_heart": {
+  "size": "768x768",
+  "seed": 60,
+  "prompt": "One single game icon: a plump glossy red heart with a small highlight. Glossy hand-painted top-tier mobile game icon style, chunky rounded shapes, thick dark navy outline, bright highlights, saturated colours. Centered, large, alone on a perfectly flat plain pure green background (#00FF00), evenly lit, no shadow on the background, no text, no letters."
+ },
+ "ic_record": {
+  "size": "768x768",
+  "seed": 60,
+  "prompt": "One single game icon: a golden trophy cup shaped like a viking drinking horn on a small stand with a tiny laurel. Glossy hand-painted top-tier mobile game icon style, chunky rounded shapes, thick dark navy outline, bright highlights, saturated colours. Centered, large, alone on a perfectly flat plain pure green background (#00FF00), evenly lit, no shadow on the background, no text, no letters."
+ },
+ "ic_shop": {
+  "size": "768x768",
+  "seed": 60,
+  "prompt": "One single game icon: a blacksmith anvil with a small hammer lying on it and one golden spark. Glossy hand-painted top-tier mobile game icon style, chunky rounded shapes, thick dark navy outline, bright highlights, saturated colours. Centered, large, alone on a perfectly flat plain pure green background (#00FF00), evenly lit, no shadow on the background, no text, no letters."
+ },
+ "ic_controls": {
+  "size": "768x768",
+  "seed": 60,
+  "prompt": "One single game icon: a viking battle axe crossed over a round wooden shield. Glossy hand-painted top-tier mobile game icon style, chunky rounded shapes, thick dark navy outline, bright highlights, saturated colours. Centered, large, alone on a perfectly flat plain pure green background (#00FF00), evenly lit, no shadow on the background, no text, no letters."
+ },
+ "ic_gear": {
+  "size": "768x768",
+  "seed": 60,
+  "prompt": "One single game icon: a chunky bronze cog wheel gear. Glossy hand-painted top-tier mobile game icon style, chunky rounded shapes, thick dark navy outline, bright highlights, saturated colours. Centered, large, alone on a perfectly flat plain pure green background (#00FF00), evenly lit, no shadow on the background, no text, no letters."
+ },
+ "ic_lock": {
+  "size": "768x768",
+  "seed": 60,
+  "prompt": "One single game icon: a heavy iron padlock with a bronze keyhole plate. Glossy hand-painted top-tier mobile game icon style, chunky rounded shapes, thick dark navy outline, bright highlights, saturated colours. Centered, large, alone on a perfectly flat plain pure green background (#00FF00), evenly lit, no shadow on the background, no text, no letters."
+ },
+ "ic_shield": {
+  "size": "768x768",
+  "seed": 60,
+  "prompt": "One single game icon: a round wooden viking shield with an iron boss and a blue and white pattern. Glossy hand-painted top-tier mobile game icon style, chunky rounded shapes, thick dark navy outline, bright highlights, saturated colours. Centered, large, alone on a perfectly flat plain pure green background (#00FF00), evenly lit, no shadow on the background, no text, no letters."
+ },
+ "ic_ship": {
+  "size": "768x768",
+  "seed": 60,
+  "prompt": "One single game icon: a small viking longship with a red and white striped sail seen from the side. Glossy hand-painted top-tier mobile game icon style, chunky rounded shapes, thick dark navy outline, bright highlights, saturated colours. Centered, large, alone on a perfectly flat plain pure green background (#00FF00), evenly lit, no shadow on the background, no text, no letters."
+ },
+ "ic_axe": {
+  "size": "768x768",
+  "seed": 60,
+  "prompt": "One single game icon: one single viking battle axe with a wooden handle and a broad iron blade, tilted. Glossy hand-painted top-tier mobile game icon style, chunky rounded shapes, thick dark navy outline, bright highlights, saturated colours. Centered, large, alone on a perfectly flat plain pure green background (#00FF00), evenly lit, no shadow on the background, no text, no letters."
+ },
+ "ic_stick": {
+  "size": "768x768",
+  "seed": 60,
+  "prompt": "One single game icon: a round joystick thumb pad seen from above: a dark blue round base ring with a lighter round knob in the middle. Glossy hand-painted top-tier mobile game icon style, chunky rounded shapes, thick dark navy outline, bright highlights, saturated colours. Centered, large, alone on a perfectly flat plain pure green background (#00FF00), evenly lit, no shadow on the background, no text, no letters."
+ },
+ "icon": {
+  "size": "1024x1024",
+  "seed": 103,
+  "prompt": "A mobile game app icon mascot: the head of a cheerful stocky viking seen straight from the front, symmetrical: an iron helmet with two big curved cream horns, bushy orange eyebrows, a round nose, a big confident grin, and a huge braided orange-red beard that fills the lower half. Only the head and beard, no body, no shoulders. Bold simple chunky shapes, very thick dark navy outline, flat bright colours with a few glossy highlights, top-tier mobile game icon style, readable when tiny. Centered, large, alone on a perfectly flat plain pure green background (#00FF00), evenly lit, no shadow on the background, no text, no letters."
+ },
+ "splash": {
+  "size": "1536x1536",
+  "seed": 212,
+  "prompt": "Square scenic key art for a viking game, no people, no characters, no animals: a long empty wooden pier leads from the bottom centre of the picture straight away into the distance over a calm misty fjord. Layered misty blue-grey snowy mountains on both sides, dark pine trees and small grass-roofed huts on the shores, a big soft golden morning sun low in the centre with warm rays through the mist, soft clouds, a few tiny golden glowing runes floating above the far end of the pier. The middle of the picture is calm, soft and misty. Warm golden morning light on the pier planks, cool blue mist behind, vivid. 2D hand-painted digital illustration, visible painterly brush strokes, stylised rounded shapes, soft dark outlines, warm Nordic storybook charm like the games Oddmar and Valhalla comics, rich but harmonious colours, top-tier mobile game art. Absolutely no text, no letters, no logo, no watermark, no user interface."
+ }
+}

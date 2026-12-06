@@ -189,6 +189,7 @@ func _run() -> void:
 	_test_side_entry("barrel")
 	_test_chapters()
 	_test_graphics()
+	_test_menus()
 	print("FAILED: %d" % _failed if _failed else "ALL PASSED")
 	quit(1 if _failed else 0)
 
@@ -1732,6 +1733,72 @@ func _test_graphics() -> void:
 	game.free()
 	Settings.graphics = Graphics.MEDIUM
 	Graphics.apply(root)
+
+
+## The menus in the glass look: what they hold, upright and lying, and that
+## the world is not drawn behind the start menu.
+func _test_menus() -> void:
+	for f: Font in [UiTheme.font(), UiTheme.black()]:
+		var all := true
+		for c in "æøåÆØÅ–…%":
+			all = all and f.has_char(c.unicode_at(0))
+		_check(all, "the menu font has æ, ø, å and the signs the menus use")
+	_check(FileAccess.file_exists("res://fonts/Nunito-OFL.txt"), "the font's licence lies beside it")
+	var game: Node = _new_game()
+	var menus: Menus = game.menus
+	var texts := func() -> Array:
+		return menus._list.find_children("*", "Button", true, false).map(func(b: Button) -> String: return b.text)
+	Settings.total_coins = 60
+	for size: Vector2i in [Vector2i(1280, 720), Vector2i(720, 1280)]:
+		root.content_scale_size = size
+		root.size = size
+		game.state = "menu"
+		menus.show_start()
+		_check(menus.screen == "start" and texts.call() == ["SPILL", "Oppgraderinger", "Kontroller", "Innstillinger"],
+			"the start menu has SPILL and its three tiles at %s (%s)" % [size, texts.call()])
+		_check(menus._art.visible and not menus._blur.visible, "and lies on the key art")
+		menus.show_shop(menus.show_start)
+		_check(menus.screen == "shop" and texts.call() == ["Kjøp: 300 mynter", "Kjøp: 500 mynter", "TILBAKE"],
+			"the shop offers both upgrades (%s)" % [texts.call()])
+		var buys: Array = menus._list.find_children("*", "Button", true, false)
+		_check(buys[0].disabled and buys[1].disabled, "and what costs too much cannot be bought")
+		menus.go_back()
+		_check(menus.screen == "start", "back from the shop is the start menu")
+		menus.show_settings(menus.show_start)
+		_check(menus._list.find_children("*", "Range", true, false).size() == 3
+			and menus._list.find_children("*", "BaseButton", true, false).size() == 4,
+			"the settings have three sliders, two switches and two buttons")
+		menus.show_chapters()
+		var marks: Dictionary = menus._map._marks
+		var inside := true
+		for id: String in marks:
+			var at: Vector2 = marks[id]
+			inside = inside and Rect2(Vector2.ZERO, menus._map.get_viewport_rect().size).grow(-40.0).has_point(at)
+		_check(marks.size() == Chapters.LIST.size() and inside, "every chapter has its mark on the map, on the screen")
+		menus.show_over(false, 2210, 31, true, 400, 60)
+		var over: Array = menus._list.find_children("*", "Button", true, false)
+		_check(over[0].disabled and over[0].text == "Fortsett: 400 mynter (du har 60)" and over[1].text == "Spill igjen",
+			"game over without the coins: continue is grey (%s)" % [texts.call()])
+		menus.show_over(true, 1234, 87, false, 100, 760)
+		over = menus._list.find_children("*", "Button", true, false)
+		_check(not over[0].disabled and over[0].text == "Fortsett: 100 mynter", "and can be paid when there are coins")
+	# The world behind the key art is not drawn, once its shaders have had their frames.
+	game.state = "menu"
+	menus._frames = Menus.WARM_FRAMES
+	menus.show_start()
+	_check(root.disable_3d, "the 3D world is not drawn behind the start menu")
+	menus.show_settings(menus.show_start)
+	_check(root.disable_3d, "nor behind a screen opened from it")
+	menus.show_pause()
+	_check(not root.disable_3d, "but it is drawn behind the pause menu")
+	menus.show_start()
+	menus.hide_all()
+	_check(not root.disable_3d, "and when the menus are gone")
+	menus.show_start()
+	game.free()
+	_check(not root.disable_3d, "and for the next game")
+	root.content_scale_size = Vector2i(1280, 720)
+	Settings.total_coins = 0
 
 
 func _new_game(kind := "", obstacle := "") -> Node:

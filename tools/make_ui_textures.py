@@ -1,221 +1,199 @@
 """Turns the pictures painted for the menus (art/generated/ui, made by
-tools/comfy/ui_paint.py from the menu references) into the textures the
-menus are drawn with (scripts/ui/ui_theme.gd):
+tools/comfy/ui_paint.py) into the textures the menus are drawn with
+(scripts/ui/ui_theme.gd):
 
-  textures/ui/ui_atlas.png     every piece: the panel, the header board, the
-                               button bar, medallions, slider parts, icons
-  textures/ui/ui_backdrop.png  the blurred longhouse behind the start menu
-  textures/ui/ui_map.png       the painted map behind the chapter scroll
-  textures/ui/ui_scroll.png    the parchment scroll of the chapter map
-  scripts/ui/ui_atlas.gd       where each piece lies (UiAtlas)
+  textures/ui/ui_key_wide.jpg   the key art behind the start menu, lying
+  textures/ui/ui_key_tall.jpg   ... and upright
+  textures/ui/ui_map_wide.jpg   the chapter map, lying
+  textures/ui/ui_map_tall.jpg   ... and upright
+  textures/ui/ui_logo.png       the VIKING RUNNER logo
+  textures/ui/ui_atlas.png      icons, the button faces (nine-slices, drawn
+                                here), the slider knob and small symbols
+  scripts/ui/ui_atlas.gd        where each piece lies (UiAtlas)
+
+Everything in the atlas is at twice the size the menus are laid out in
+(720 units across the short side), so it stays sharp on a phone.
 
 Run:  python tools/make_ui_textures.py   (needs Pillow and numpy)
 """
 import os
 import sys
 
-import numpy as np
-from PIL import Image, ImageFilter
-
-sys.path.insert(0, os.path.dirname(os.path.abspath(__file__)))
-from make_env_textures import bleed, smooth  # noqa: E402
+from PIL import Image, ImageDraw, ImageFilter
 
 ROOT = os.path.abspath(os.path.join(os.path.dirname(__file__), ".."))
+sys.path.insert(0, os.path.join(ROOT, "tools", "comfy"))
+import menu_kit as K  # noqa: E402
+
 SRC = os.path.join(ROOT, "art", "generated", "ui")
 OUT = os.path.join(ROOT, "textures", "ui")
-ATLAS = 2048
-GUTTER = 6
+ATLAS = 1024
+GUTTER = 4
+ICONS = ["coin", "rune", "heart", "record", "shop", "controls", "gear", "lock", "shield", "ship", "axe", "stick"]
+ICON = 144
 
-## name: (painting, longest side in the atlas, how)
-##   how: "cut" one thing on magenta; "round": a medallion, cut as a clean
-##   circle; "panel": the panel, made to repeat downwards; "below:<f>": only
-##   what lies under that share of the picture.
-PIECES = {
-    "panel": ("panel", 980, "panel"),
-    "header": ("header", 760, "cut"),
-    "button": ("button", 720, "cut"),
-    "groove": ("groove", 640, "cut"),
-    "selector": ("selector", 640, "cut"),
-    "knob": ("knob", 144, "round"),
-    "hammer": ("hammer", 200, "cut"),
-    "raven_l": ("ravens", 150, "left"),
-    "raven_r": ("ravens", 150, "right"),
-    "pause": ("pause", 192, "round"),
-    "horn": ("i_horn", 120, "cut"),
-    "speaker": ("i_speaker", 120, "cut"),
-    "harp": ("i_harp", 120, "cut"),
-    "lute": ("i_lute", 120, "cut"),
-    "ship": ("i_ship", 200, "cut"),
-    "compass": ("compass", 300, "cut"),
-    "arrow": ("arrow", 440, "cut"),
+## The button faces: top, middle, bottom of the face, the lip under it.
+FACES = {
+    "primary": ((255, 232, 130), (255, 196, 56), (255, 150, 28), (176, 84, 8)),
+    "secondary": ((98, 178, 240), (58, 138, 222), (36, 100, 196), (20, 58, 128)),
+    "disabled": ((150, 158, 170), (126, 134, 148), (104, 112, 126), (66, 72, 84)),
 }
-MEDALS = ["rune", "controls", "settings", "ship", "play", "shop", "back", "again", "camera", "update", "buy",
-          "map", "lock", "blank", "axe", "shield", "stick", "jump", "slide", "swipe"]
-for _m in MEDALS:
-    PIECES["m_" + _m] = ("m_" + _m, 168, "round")
+RADIUS = 54 ## of a button's corners
+LIP = 14 ## the darker edge under a button's face
+PAD = 28 ## room around a button for its shadow
+FACE = RADIUS * 2 + 12 ## the face of a button, across and down
 
 
 def load(name):
-    return np.asarray(Image.open(os.path.join(SRC, name + ".png")).convert("RGB"), float) / 255.0
+    return Image.open(os.path.join(SRC, name + ".png")).convert("RGB")
 
 
-def key(a):
-    """A painting without its magenta ground: RGBA floats (not cropped)."""
-    r, g, b = a[:, :, 0], a[:, :, 1], a[:, :, 2]
-    m = np.minimum(r, b) - g
-    alpha = 1.0 - smooth((m - 0.12) / 0.3)
-    edge = (alpha < 0.98)[:, :, None]
-    lim = np.dstack([np.minimum(r, g * 1.15 + 0.03), g, np.minimum(b, g * 1.15 + 0.03)])
-    a = np.where(edge, lim, a)
-    # Specks left in the ground are dropped: keep what hangs together with the big shape.
-    solid = Image.fromarray((alpha > 0.5).astype(np.uint8) * 255).filter(ImageFilter.MinFilter(5))
-    solid = solid.filter(ImageFilter.MaxFilter(15))
-    keep = np.asarray(solid.filter(ImageFilter.GaussianBlur(4)), float) / 255.0
-    alpha = alpha * (keep > 0.25)
-    return np.dstack([a, alpha])
+def glyph(kind, size):
+    """The small white symbols, drawn here."""
+    s = size * 4
+    im = Image.new("RGBA", (s, s), (0, 0, 0, 0))
+    d = ImageDraw.Draw(im)
+    c = (255, 255, 255, 255)
+
+    def arrow(points):
+        d.polygon([(s * x, s * y) for x, y in points], fill=c)
+    if kind == "play":
+        arrow([(0.22, 0.12), (0.9, 0.5), (0.22, 0.88)])
+    elif kind == "pause":
+        d.rounded_rectangle((s * 0.2, s * 0.12, s * 0.42, s * 0.88), s * 0.06, fill=c)
+        d.rounded_rectangle((s * 0.58, s * 0.12, s * 0.8, s * 0.88), s * 0.06, fill=c)
+    elif kind == "back":
+        arrow([(0.1, 0.5), (0.55, 0.1), (0.55, 0.36), (0.9, 0.36), (0.9, 0.64), (0.55, 0.64), (0.55, 0.9)])
+    elif kind == "up":
+        arrow([(0.5, 0.08), (0.9, 0.52), (0.64, 0.52), (0.64, 0.92), (0.36, 0.92), (0.36, 0.52), (0.1, 0.52)])
+    elif kind == "down":
+        arrow([(0.5, 0.92), (0.9, 0.48), (0.64, 0.48), (0.64, 0.08), (0.36, 0.08), (0.36, 0.48), (0.1, 0.48)])
+    elif kind == "swipe":
+        arrow([(0.04, 0.5), (0.34, 0.2), (0.34, 0.38), (0.66, 0.38), (0.66, 0.2), (0.96, 0.5), (0.66, 0.8), (0.66, 0.62),
+               (0.34, 0.62), (0.34, 0.8)])
+    elif kind == "update":
+        arrow([(0.5, 0.7), (0.84, 0.36), (0.62, 0.36), (0.62, 0.06), (0.38, 0.06), (0.38, 0.36), (0.16, 0.36)])
+        d.rounded_rectangle((s * 0.12, s * 0.8, s * 0.88, s * 0.94), s * 0.05, fill=c)
+    elif kind == "again":
+        d.arc((s * 0.14, s * 0.14, s * 0.86, s * 0.86), 40, 330, fill=c, width=int(s * 0.14))
+        arrow([(0.62, 0.02), (0.98, 0.2), (0.66, 0.44)])
+    elif kind == "rune":
+        # the level's runes in the 2D sections: a diamond
+        arrow([(0.5, 0.06), (0.94, 0.5), (0.5, 0.94), (0.06, 0.5)])
+    return im.resize((size, size), Image.LANCZOS)
 
 
-def crop(rgba, pad=2):
-    ys, xs = np.where(rgba[:, :, 3] > 0.3)
-    return rgba[max(ys.min() - pad, 0):ys.max() + pad + 1, max(xs.min() - pad, 0):xs.max() + pad + 1]
+def face(kind, pressed):
+    """A button as a nine-slice: its face over the lip, with a soft shadow."""
+    top, mid, bottom, lip = FACES[kind]
+    w, h = FACE + PAD * 2, FACE + LIP + PAD * 2
+    out = Image.new("RGBA", (w, h), (0, 0, 0, 0))
+    under = K.rrect((FACE, FACE + LIP), RADIUS, lip)
+    shadow, pad = K.shadow_of(under, 9, (0, 0, 0), 0.3 if pressed else 0.45)
+    K.paste(out, shadow, (PAD - pad, PAD - pad + (5 if pressed else 12)))
+    K.paste(out, under, (PAD, PAD))
+    top_face = K.rrect((FACE, FACE), RADIUS, top, bottom, mid, border=(255, 255, 255, 70), border_w=4,
+                       inner_hi=((255, 255, 255), 90))
+    if pressed:
+        top_face = K.tint(top_face, (0, 0, 0), 0.07)
+    K.paste(out, top_face, (PAD, PAD + (LIP - 4 if pressed else 0)))
+    return out
 
 
-def fit(rgba, longest):
-    h, w = rgba.shape[:2]
-    k = longest / max(h, w)
-    im = Image.fromarray((np.clip(bleed(rgba, 6), 0, 1) * 255).astype(np.uint8), "RGBA")
-    # Colour and coverage scaled apart, so the edge keeps the painting's colours.
-    size = (max(1, round(w * k)), max(1, round(h * k)))
-    rgb = im.convert("RGB").resize(size, Image.LANCZOS)
-    alpha = im.getchannel("A").resize(size, Image.LANCZOS)
-    return np.dstack([np.asarray(rgb, float) / 255.0, np.asarray(alpha, float) / 255.0])
+def glass(pressed):
+    """The quiet button: clear glass with a light rim."""
+    w = FACE + PAD * 2
+    out = Image.new("RGBA", (w, w), (0, 0, 0, 0))
+    body = K.rrect((FACE, FACE), RADIUS, (255, 255, 255, 74 if pressed else 40), (255, 255, 255, 40 if pressed else 18),
+                   border=(255, 255, 255, 130), border_w=4)
+    shadow, pad = K.shadow_of(body, 8, (0, 0, 0), 0.22)
+    # (the shadow only shows outside the glass)
+    hole = Image.new("L", shadow.size, 255)
+    hole.paste(body.getchannel("A").point(lambda v: 255 - v), (pad, pad))
+    shadow.putalpha(Image.composite(shadow.getchannel("A"), Image.new("L", shadow.size, 0), hole))
+    K.paste(out, shadow, (PAD - pad, PAD - pad + 7))
+    K.paste(out, body, (PAD, PAD))
+    return out
 
 
-def round_cut(rgba):
-    """A medallion: its rim made a clean circle, whatever the keying left."""
-    rgba = crop(rgba, 0)
-    h, w = rgba.shape[:2]
-    cy, cx, r = (h - 1) / 2.0, (w - 1) / 2.0, min(h, w) / 2.0
-    yy, xx = np.mgrid[0:h, 0:w]
-    d = np.hypot((yy - cy) * (w / h), xx - cx) if h != w else np.hypot(yy - cy, xx - cx)
-    rgba = rgba.copy()
-    rgba[:, :, 3] = np.minimum(rgba[:, :, 3], np.clip(r - 1.0 - d, 0, 1))
-    return rgba
+def pill():
+    """What is chosen in a row of choices: a gold pill."""
+    r = 48
+    return K.rrect((r * 2 + 8, r * 2 + 8), r, FACES["primary"][0], FACES["primary"][2], FACES["primary"][1],
+                   inner_hi=((255, 255, 255), 80))
 
 
-## The panel: these shares of its height are the top and the bottom that are
-## kept as they are; what lies between repeats downwards.
-PANEL_TOP = 0.10
-PANEL_BOTTOM = 0.20
-PANEL_BLEND = 0.05
+def knob():
+    """The slider's knob: white, with a gold ring and a shadow."""
+    k = 76
+    out = Image.new("RGBA", (k + 32, k + 32), (0, 0, 0, 0))
+    disc = K.rrect((k, k), k // 2, (255, 255, 255), (220, 228, 240), border=(255, 190, 60), border_w=8)
+    K.drop(out, disc, (16, 12), "lt", 7, (0, 6), opacity=0.5)
+    return out
 
 
-def panel(rgba):
-    rgba = crop(rgba, 2)
-    h = rgba.shape[0]
-    top, bottom, w = int(h * PANEL_TOP), int(h * (1 - PANEL_BOTTOM)), int(h * PANEL_BLEND)
-    ramp = smooth(np.arange(w) / w)[:, None, None]
-    out = rgba.copy()
-    # The last rows of the middle turn into what lies just above its first
-    # row, so the middle can follow itself ...
-    out[bottom - w:bottom] = rgba[bottom - w:bottom] * (1 - ramp) + rgba[top - w:top] * ramp
-    # ... and the bottom begins as the middle does, then turns into itself.
-    out[bottom:bottom + w] = rgba[top:top + w] * (1 - ramp) + rgba[bottom:bottom + w] * ramp
-    return out, top, h - bottom
-
-
-def pieces():
-    made = {}
-    for name, (src, longest, how) in PIECES.items():
-        path = os.path.join(SRC, src + ".png")
-        if not os.path.exists(path):
-            print("missing:", src)
-            continue
-        rgba = key(load(src))
-        if how == "left":
-            rgba = rgba[:, :rgba.shape[1] // 2]
-        elif how == "right":
-            rgba = rgba[:, rgba.shape[1] // 2:]
-        if how == "panel":
-            rgba, top, bottom = panel(rgba)
-            k = longest / max(rgba.shape[:2])
-            made["_panel_margins"] = (round(top * k), round(bottom * k))
-        elif how == "round":
-            rgba = round_cut(rgba)
-        else:
-            rgba = crop(rgba)
-        made[name] = fit(rgba, longest)
-    return made
-
-
-def pack(made):
-    atlas = np.zeros((ATLAS, ATLAS, 4))
-    regions = {}
-    x = y = GUTTER
-    row = 0
-    names = sorted((n for n in made if not n.startswith("_")), key=lambda n: -made[n].shape[0])
-    for name in names:
-        img = bleed(made[name], 8)
-        h, w = img.shape[:2]
-        if x + w + GUTTER > ATLAS:
-            x, y, row = GUTTER, y + row + GUTTER, 0
-        if y + h + GUTTER > ATLAS:
-            raise SystemExit("atlas full at " + name)
-        atlas[y:y + h, x:x + w] = img
-        regions[name] = (x, y, w, h)
-        x += w + GUTTER
-        row = max(row, h)
-    # One white pixel block, for drawing plain colour with the same texture.
-    atlas[ATLAS - 12:ATLAS - 2, ATLAS - 12:ATLAS - 2] = 1.0
-    regions["white"] = (ATLAS - 10, ATLAS - 10, 6, 6)
-    print("atlas used down to row", y + row, "of", ATLAS)
-    return atlas, regions
-
-
-def save(a, path, mode="RGBA"):
-    Image.fromarray((np.clip(a, 0, 1) * 255).astype(np.uint8), mode).save(path)
-    print("wrote", os.path.relpath(path, ROOT))
-
-
-def backdrop():
-    im = Image.open(os.path.join(SRC, "backdrop.png")).convert("RGB").resize((896, 512), Image.LANCZOS)
-    im = im.filter(ImageFilter.GaussianBlur(4))
-    a = np.asarray(im, float) / 255.0
-    # Darker towards the edges, so the panel stands out.
-    h, w = a.shape[:2]
-    yy, xx = np.mgrid[0:h, 0:w]
-    v = 1.0 - 0.25 * smooth(np.hypot((xx / w - 0.5) * 1.6, (yy / h - 0.5) * 1.8) / 0.9)
-    # Lifted: the painting is darker than the reference's room.
-    save(np.clip(a ** 0.72 * 1.15, 0, 1) * v[:, :, None], os.path.join(OUT, "ui_backdrop.png"), "RGB")
-
-
-def chapter_map():
-    im = Image.open(os.path.join(SRC, "map.png")).convert("RGB").resize((1024, 683), Image.LANCZOS)
-    im = im.filter(ImageFilter.GaussianBlur(1.2))
-    save(np.asarray(im, float) / 255.0 * 0.86, os.path.join(OUT, "ui_map.png"), "RGB")
-    rgba = crop(key(load("scroll")))
-    save(bleed(fit(rgba, 1280), 8), os.path.join(OUT, "ui_scroll.png"))
+def dot():
+    """A switch's knob: plain white, with a shadow."""
+    k = 72
+    out = Image.new("RGBA", (k + 24, k + 24), (0, 0, 0, 0))
+    disc = K.rrect((k, k), k // 2, (255, 255, 255), (222, 230, 240))
+    K.drop(out, disc, (12, 9), "lt", 5, (0, 4), opacity=0.45)
+    return out
 
 
 def main():
     os.makedirs(OUT, exist_ok=True)
-    made = pieces()
-    atlas, regions = pack(made)
-    save(atlas, os.path.join(OUT, "ui_atlas.png"))
-    backdrop()
-    chapter_map()
-    top, bottom = made.get("_panel_margins", (0, 0))
+    for name in ("key_wide", "key_tall", "map_wide", "map_tall"):
+        load(name).save(os.path.join(OUT, "ui_%s.jpg" % name), quality=92, optimize=True)
+    logo = K.fit(K.key(load("logo"), "green", 12, 50), w=720)
+    logo.save(os.path.join(OUT, "ui_logo.png"), optimize=True)
+
+    pieces = {}
+    for name in ICONS:
+        im = K.key(load("ic_" + name), "green", 12, 50)
+        pieces[name] = K.fit(im, h=ICON) if im.height >= im.width else K.fit(im, w=ICON)
+    for name in ("play", "pause", "back", "up", "down", "swipe", "update", "again", "rune"):
+        pieces["g_" + name] = glyph(name, 96)
+    for kind in FACES:
+        pieces["b_" + kind] = face(kind, False)
+        if kind != "disabled":
+            pieces["b_" + kind + "_down"] = face(kind, True)
+    pieces["b_glass"] = glass(False)
+    pieces["b_glass_down"] = glass(True)
+    pieces["pill"] = pill()
+    pieces["knob"] = knob()
+    pieces["dot"] = dot()
+
+    # Shelves, tallest first.
+    atlas = Image.new("RGBA", (ATLAS, ATLAS), (0, 0, 0, 0))
+    regions = {}
+    x = y = GUTTER
+    row = 0
+    for name in sorted(pieces, key=lambda n: (-pieces[n].height, n)):
+        im = pieces[name]
+        if x + im.width + GUTTER > ATLAS:
+            x = GUTTER
+            y += row + GUTTER
+            row = 0
+        if y + im.height + GUTTER > ATLAS:
+            raise SystemExit("the atlas is full at " + name)
+        atlas.paste(im, (x, y))
+        regions[name] = (x, y, im.width, im.height)
+        x += im.width + GUTTER
+        row = max(row, im.height)
+    atlas.save(os.path.join(OUT, "ui_atlas.png"), optimize=True)
     with open(os.path.join(ROOT, "scripts", "ui", "ui_atlas.gd"), "w", encoding="utf-8", newline="\n") as f:
         f.write("class_name UiAtlas\n## Where the pieces of the menus' texture lie (textures/ui/ui_atlas.png).\n"
                 "## Written by tools/make_ui_textures.py: do not edit by hand.\n\n")
-        f.write("const SIZE := Vector2(%d, %d)\n" % (ATLAS, ATLAS))
-        f.write("## Rows of the panel kept whole at its top and bottom; what lies between repeats.\n")
-        f.write("const PANEL_TOP := %d\nconst PANEL_BOTTOM := %d\n\n" % (top, bottom))
+        f.write("## The atlas is drawn at this share of its size (it is painted at twice the menus' units).\n")
+        f.write("const SCALE := 0.5\n")
+        f.write("## Buttons, in atlas pixels: the room around a face for its shadow, the corner, the lip under the face.\n")
+        f.write("const PAD := %d\nconst RADIUS := %d\nconst LIP := %d\n\n" % (PAD, RADIUS, LIP))
         f.write("## In pixels.\nconst REGIONS := {\n")
         for name in sorted(regions):
             f.write('\t"%s": Rect2(%d, %d, %d, %d),\n' % ((name,) + regions[name]))
         f.write("}\n")
-    print("wrote scripts/ui/ui_atlas.gd")
+    print("atlas: %d pieces, %d rows used of %d" % (len(regions), y + row, ATLAS))
 
 
 if __name__ == "__main__":

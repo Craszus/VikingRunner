@@ -1,12 +1,13 @@
 class_name Hud
 extends CanvasLayer
-## In-run display: distance and coins top left, pause top right, the troll
-## warning in the middle, and the hearts, runes and titles of the 2D sections.
+## In-run display, on small glass plates (see UiTheme): distance and coins top
+## left, pause top right, the troll warning in the middle, and the hearts,
+## runes and titles of the 2D sections.
 
 signal pause_pressed
 
 var _root := Control.new()
-var _stats := PanelContainer.new()
+var _stats := VBoxContainer.new()
 var _distance := Label.new()
 var _coins := Label.new()
 var _fps := Label.new()
@@ -26,80 +27,81 @@ func _ready() -> void:
 	_root.mouse_filter = Control.MOUSE_FILTER_IGNORE
 	add_child(_root)
 
-	var stats := _stats
-	stats.add_theme_stylebox_override("panel", UiTheme.box(Color(0.11, 0.09, 0.08, 0.6), 16, Color.TRANSPARENT, 20))
-	stats.position = Vector2(20, 20)
-	stats.mouse_filter = Control.MOUSE_FILTER_IGNORE
-	_root.add_child(stats)
-	var column := VBoxContainer.new()
-	column.add_theme_constant_override("separation", 0)
-	stats.add_child(column)
-	_distance.add_theme_font_size_override("font_size", 46)
-	column.add_child(_distance)
-	var coin_row := HBoxContainer.new()
-	coin_row.add_theme_constant_override("separation", 10)
+	# Top left, small glass plates: the distance and the coins, and under
+	# them (in the 2D sections) the hearts and the level's runes.
+	_stats.add_theme_constant_override("separation", 10)
+	_stats.mouse_filter = Control.MOUSE_FILTER_IGNORE
+	_root.add_child(_stats)
+	var run_row := HBoxContainer.new()
+	run_row.add_theme_constant_override("separation", 10)
+	_stats.add_child(run_row)
+	_heavy(_distance, 35, UiTheme.TEXT)
+	run_row.add_child(_plate(56.0, [_distance], 20.0))
 	var coin := TextureRect.new()
 	# The runner's coins are gold runes.
 	coin.texture = Shapes.rune_icon()
 	coin.expand_mode = TextureRect.EXPAND_IGNORE_SIZE
 	coin.stretch_mode = TextureRect.STRETCH_KEEP_ASPECT_CENTERED
-	coin.custom_minimum_size = Vector2(34, 38)
-	coin_row.add_child(coin)
-	_coins.add_theme_font_size_override("font_size", 32)
-	_coins.add_theme_color_override("font_color", UiTheme.GOLD)
-	coin_row.add_child(_coins)
-	column.add_child(coin_row)
-	_platform.add_theme_constant_override("separation", 6)
+	coin.custom_minimum_size = Vector2(32, 38)
+	_heavy(_coins, 32, UiTheme.GOLD)
+	run_row.add_child(_plate(56.0, [coin, _coins]))
+	_platform.add_theme_constant_override("separation", 10)
 	_platform.visible = false
+	var hearts: Array = []
 	for i in 5:
-		var heart := TextureRect.new()
-		heart.texture = UiTheme._dot(Color(0.9, 0.2, 0.18), 30)
-		heart.stretch_mode = TextureRect.STRETCH_KEEP_CENTERED
-		_platform.add_child(heart)
+		var heart := UiTheme.icon("heart", Vector2(31, 31))
+		hearts.append(heart)
 		_hearts.append(heart)
-	var rune := TextureRect.new()
-	rune.texture = UiTheme._dot(Color(0.35, 0.95, 1.0), 30)
-	rune.stretch_mode = TextureRect.STRETCH_KEEP_CENTERED
-	rune.custom_minimum_size.x = 44
-	_platform.add_child(rune)
-	_runes.add_theme_font_size_override("font_size", 32)
-	_runes.add_theme_color_override("font_color", Color(0.35, 0.95, 1.0))
-	_platform.add_child(_runes)
-	column.add_child(_platform)
+	_platform.add_child(_plate(46.0, hearts, 13.0, 5))
+	var rune := UiTheme.icon("g_rune", Vector2(24, 24))
+	rune.modulate = UiTheme.TEAL
+	_heavy(_runes, 27, UiTheme.TEAL)
+	_platform.add_child(_plate(46.0, [rune, _runes]))
+	_stats.add_child(_platform)
 
-	# A bronze ring round blue enamel, as in the menu references.
-	_pause.icon = UiTheme.piece("pause")
-	_pause.expand_icon = true
-	_pause.custom_minimum_size = Vector2(88, 88)
-	for state in ["normal", "hover", "pressed", "disabled", "focus"]:
-		_pause.add_theme_stylebox_override(state, StyleBoxEmpty.new())
-	_pause.add_theme_color_override("icon_pressed_color", Color(0.75, 0.75, 0.8))
-	_pause.add_theme_color_override("icon_hover_color", Color(1.1, 1.1, 1.1))
+	# Top right: the pause button, a round glass plate.
+	_pause.custom_minimum_size = Vector2(72, 72)
 	_pause.focus_mode = Control.FOCUS_NONE
-	_pause.set_anchors_and_offsets_preset(Control.PRESET_TOP_RIGHT, Control.PRESET_MODE_MINSIZE, 20)
-	_pause.grow_horizontal = Control.GROW_DIRECTION_BEGIN
+	for state: String in ["normal", "hover", "pressed", "disabled"]:
+		var round := UiTheme.glass(36, 0.6 if state != "pressed" else 0.8, UiTheme.RIM, 8)
+		_pause.add_theme_stylebox_override(state, round)
+	_pause.add_theme_stylebox_override("focus", StyleBoxEmpty.new())
+	var bars := UiTheme.icon("g_pause", Vector2(34, 34))
+	bars.set_anchors_preset(Control.PRESET_CENTER)
+	bars.offset_left = -17.0
+	bars.offset_right = 17.0
+	bars.offset_top = -17.0
+	bars.offset_bottom = 17.0
+	_pause.add_child(bars)
+	_pause.pivot_offset = Vector2(36, 36)
+	_pause.button_down.connect(func() -> void: _pause.scale = Vector2.ONE * 0.93)
+	_pause.button_up.connect(func() -> void: _pause.scale = Vector2.ONE)
 	_pause.pressed.connect(func() -> void: pause_pressed.emit())
 	_root.add_child(_pause)
 
-	_fps.add_theme_font_size_override("font_size", 20)
-	_fps.set_anchors_and_offsets_preset(Control.PRESET_TOP_RIGHT, Control.PRESET_MODE_MINSIZE, 20)
-	_fps.grow_horizontal = Control.GROW_DIRECTION_BEGIN
-	_fps.position.y += 110
+	_fps.add_theme_font_size_override("font_size", 16)
+	_fps.add_theme_color_override("font_color", UiTheme.DIM)
+	_fps.add_theme_constant_override("outline_size", 4)
+	_fps.horizontal_alignment = HORIZONTAL_ALIGNMENT_RIGHT
 	_root.add_child(_fps)
 
-	_warning.add_theme_stylebox_override("panel", UiTheme.box(Color(UiTheme.DANGER, 0.85), 16, Color.TRANSPARENT, 26))
+	var alarm := UiTheme.box(Color(0.78, 0.14, 0.1, 0.88), 28, Color(1.0, 0.75, 0.68, 0.7), 30.0)
+	alarm.shadow_color = Color(0, 0, 0, 0.3)
+	alarm.shadow_size = 10
+	_warning.add_theme_stylebox_override("panel", alarm)
 	_warning.set_anchors_and_offsets_preset(Control.PRESET_CENTER_TOP, Control.PRESET_MODE_MINSIZE, 170)
 	_warning.grow_horizontal = Control.GROW_DIRECTION_BOTH
 	_warning.mouse_filter = Control.MOUSE_FILTER_IGNORE
 	_warning.visible = false
 	var warning_text := Label.new()
 	warning_text.text = "TROLLET ER RETT BAK DEG!"
-	warning_text.add_theme_font_size_override("font_size", 32)
+	_heavy(warning_text, 27, UiTheme.TEXT)
 	_warning.add_child(warning_text)
 	_root.add_child(_warning)
 
 	_room.text = ""
-	_room.add_theme_constant_override("outline_size", 16)
+	_room.add_theme_font_override("font", UiTheme.black())
+	_room.add_theme_constant_override("outline_size", 9)
 	_room.set_anchors_and_offsets_preset(Control.PRESET_CENTER)
 	_room.grow_horizontal = Control.GROW_DIRECTION_BOTH
 	_room.grow_vertical = Control.GROW_DIRECTION_BOTH
@@ -111,31 +113,59 @@ func _ready() -> void:
 	_hint.set_anchors_and_offsets_preset(Control.PRESET_CENTER_TOP, Control.PRESET_MODE_MINSIZE, 150)
 	_hint.grow_horizontal = Control.GROW_DIRECTION_BOTH
 	_hint.horizontal_alignment = HORIZONTAL_ALIGNMENT_CENTER
-	_hint.add_theme_font_size_override("font_size", 28)
-	_hint.add_theme_constant_override("outline_size", 12)
+	_hint.add_theme_font_size_override("font_size", 26)
+	_hint.add_theme_constant_override("outline_size", 5)
 	_hint.visible = false
 	_root.add_child(_hint)
 
 	_countdown.set_anchors_and_offsets_preset(Control.PRESET_CENTER)
 	_countdown.grow_horizontal = Control.GROW_DIRECTION_BOTH
 	_countdown.grow_vertical = Control.GROW_DIRECTION_BOTH
+	_countdown.add_theme_font_override("font", UiTheme.black())
 	_countdown.add_theme_font_size_override("font_size", 160)
 	_countdown.add_theme_color_override("font_color", UiTheme.GOLD)
-	_countdown.add_theme_constant_override("outline_size", 20)
+	_countdown.add_theme_color_override("font_outline_color", Color(0.35, 0.17, 0.0))
+	_countdown.add_theme_constant_override("outline_size", 18)
 	_countdown.visible = false
 	_root.add_child(_countdown)
 	get_viewport().size_changed.connect(_layout)
 	_layout()
 
 
+func _heavy(l: Label, size: int, color: Color) -> void:
+	l.add_theme_font_override("font", UiTheme.black())
+	l.add_theme_font_size_override("font_size", size)
+	l.add_theme_color_override("font_color", color)
+	l.vertical_alignment = VERTICAL_ALIGNMENT_CENTER
+
+
+## A small glass plate holding pictures and numbers in a row.
+func _plate(height: float, content: Array, pad := 15.0, separation := 8) -> PanelContainer:
+	var plate := PanelContainer.new()
+	var glass := UiTheme.glass(int(height * 0.5), 0.6, UiTheme.RIM, 8)
+	glass.content_margin_left = pad
+	glass.content_margin_right = pad
+	plate.add_theme_stylebox_override("panel", glass)
+	plate.custom_minimum_size = Vector2(0, height)
+	plate.mouse_filter = Control.MOUSE_FILTER_IGNORE
+	var row := HBoxContainer.new()
+	row.add_theme_constant_override("separation", separation)
+	row.alignment = BoxContainer.ALIGNMENT_CENTER
+	for c: Control in content:
+		row.add_child(c)
+	plate.add_child(row)
+	return plate
+
+
 ## Keeps the corners clear of notches and rounded corners.
 func _layout() -> void:
 	var inset := UiTheme.safe_insets(get_viewport())
-	_stats.position = Vector2(20 + inset.x, 20 + inset.y)
-	_pause.set_anchors_and_offsets_preset(Control.PRESET_TOP_RIGHT, Control.PRESET_MODE_MINSIZE, 20)
-	_pause.position += Vector2(-inset.z, inset.y)
-	_fps.set_anchors_and_offsets_preset(Control.PRESET_TOP_RIGHT, Control.PRESET_MODE_MINSIZE, 20)
-	_fps.position += Vector2(-inset.z, inset.y + 110.0)
+	var view := get_viewport().get_visible_rect().size
+	_stats.position = Vector2(24 + inset.x, 21 + inset.y)
+	_pause.position = Vector2(view.x - inset.z - 24.0 - 72.0, inset.y + 21.0)
+	_pause.size = Vector2(72, 72)
+	_fps.size = Vector2(120, 22)
+	_fps.position = Vector2(view.x - inset.z - 24.0 - 120.0, inset.y + 100.0)
 
 
 ## running: false on the menus, which hides the pause button and warning.
@@ -161,7 +191,7 @@ func show_platform(hearts: int, max_hearts: int, runes: int, rune_total: int) ->
 	_platform.visible = hearts >= 0
 	for i in _hearts.size():
 		_hearts[i].visible = i < max_hearts
-		_hearts[i].modulate = Color.WHITE if i < hearts else Color(0.3, 0.3, 0.3, 0.6)
+		_hearts[i].modulate = Color.WHITE if i < hearts else Color(0.16, 0.2, 0.28, 0.75)
 	_runes.text = "%d/%d" % [runes, rune_total]
 
 

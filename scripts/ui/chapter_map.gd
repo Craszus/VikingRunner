@@ -1,20 +1,29 @@
 class_name ChapterMap
 extends Control
-## The chapter select (docs/references/ui_chapters.jpg): a parchment scroll
-## over a painted map, with one round mark per chapter (Chapters.LIST) joined
-## by a dotted golden path. Open chapters glow and can be picked; the
-## longship stands by the one a run will start in. Locked ones show a
-## padlock, and those not made yet say so.
+## The chapter select: a painted map that fills the screen (one painting for
+## the screen lying, one for it upright), with one round mark per chapter
+## (Chapters.LIST) joined by a dotted trail. Open chapters are gold and can be
+## picked, the chosen one glows; locked ones are grey with a padlock, and
+## those not made yet say so. TILBAKE and START lie at the bottom.
 
 signal chosen(id: String)
 signal closed
 
-const MAP := "res://textures/ui/ui_map.png"
-const SCROLL := "res://textures/ui/ui_scroll.png"
+const MAP_WIDE := "res://textures/ui/ui_map_wide.jpg"
+const MAP_TALL := "res://textures/ui/ui_map_tall.jpg"
+## Where each chapter lies on the two paintings, as shares of the picture.
+const AT_WIDE := {
+	"fjord": Vector2(0.172, 0.36), "forest": Vector2(0.344, 0.69), "snow": Vector2(0.448, 0.24),
+	"heath": Vector2(0.693, 0.39), "valhall": Vector2(0.672, 0.67)}
+const AT_TALL := {
+	"fjord": Vector2(0.27, 0.40), "forest": Vector2(0.69, 0.33), "snow": Vector2(0.47, 0.15),
+	"heath": Vector2(0.40, 0.60), "valhall": Vector2(0.60, 0.79)}
 
 var selected := Chapters.FIRST
 var _marks := {} ## chapter id -> centre of its mark, in this control
-var _mark_size := 80.0
+var _mark_size := 66.0
+var _tall := -1 ## which painting is loaded: 1 upright, 0 lying
+var _picture: Texture2D
 
 
 func _init() -> void:
@@ -33,164 +42,158 @@ func build() -> void:
 	var view := get_viewport_rect().size
 	var inset := UiTheme.safe_insets(get_viewport())
 	var upright := view.y > view.x
+	if _tall != int(upright):
+		_tall = int(upright)
+		_picture = load(MAP_TALL if upright else MAP_WIDE)
 
 	var back := TextureRect.new()
-	back.texture = load(MAP)
+	back.texture = _picture
 	back.expand_mode = TextureRect.EXPAND_IGNORE_SIZE
 	back.stretch_mode = TextureRect.STRETCH_KEEP_ASPECT_COVERED
 	back.set_anchors_preset(Control.PRESET_FULL_RECT)
 	back.mouse_filter = Control.MOUSE_FILTER_IGNORE
 	add_child(back)
 
-	# The scroll: as large as fits above the two arrows.
-	var buttons := 104.0
-	var room := Rect2(inset.x + 10.0, inset.y + 8.0, view.x - inset.x - inset.z - 20.0,
-		view.y - inset.y - inset.w - 16.0 - buttons)
-	var paper: Texture2D = load(SCROLL)
-	var aspect := float(paper.get_width()) / paper.get_height()
-	var size := Vector2(minf(room.size.x, room.size.y * aspect), 0.0)
-	size.y = size.x / aspect
-	var at := room.position + (room.size - size) * Vector2(0.5, 0.42 if upright else 0.5)
-	var scroll := TextureRect.new()
-	scroll.texture = paper
-	scroll.expand_mode = TextureRect.EXPAND_IGNORE_SIZE
-	scroll.position = at
-	scroll.size = size
-	scroll.mouse_filter = Control.MOUSE_FILTER_IGNORE
-	add_child(scroll)
-
-	# The name of the screen, cut into the roller at the top.
-	var heading := "KAPITTELVALG"
-	var title := UiTheme.carved(heading, UiTheme.fit_size(heading, size.x * 0.56, int(size.y * 0.115)))
-	title.position = at + Vector2(size.x * 0.14, size.y * 0.035)
-	title.size = Vector2(size.x * 0.72, size.y * 0.155)
-	add_child(title)
-
-	_mark_size = clampf(size.x * 0.088, 58.0, 92.0)
+	# The painting covers the screen: where its points come to lie on it.
+	var picture := Vector2(_picture.get_size())
+	var k := maxf(view.x / picture.x, view.y / picture.y)
+	var origin := (view - picture * k) * 0.5
+	var places: Dictionary = AT_TALL if upright else AT_WIDE
+	_mark_size = 66.0 if not upright else 72.0
 	for chapter in Chapters.LIST:
-		_marks[chapter.id] = at + (chapter.at as Vector2) * size
+		var at: Vector2 = places.get(chapter.id, chapter.at)
+		var p := origin + at * picture * k
+		# (Never under a notch or off the side of an odd screen.)
+		_marks[chapter.id] = Vector2(clampf(p.x, inset.x + 90.0, view.x - inset.z - 90.0),
+			clampf(p.y, inset.y + 130.0, view.y - inset.w - 190.0))
 	var path := _Path.new()
 	path.map = self
 	path.set_anchors_preset(Control.PRESET_FULL_RECT)
 	path.mouse_filter = Control.MOUSE_FILTER_IGNORE
 	add_child(path)
 
-	var name_size := clampi(int(size.x * 0.026), 15, 24)
+	# The name of the screen, on a glass pill at the top.
+	var heading := UiTheme.title("KAPITTELVALG", 40)
+	var plate := PanelContainer.new()
+	var pill := UiTheme.glass(35, 0.74, UiTheme.RIM, 12)
+	pill.content_margin_left = 40.0
+	pill.content_margin_right = 40.0
+	pill.content_margin_top = 4.0
+	pill.content_margin_bottom = 6.0
+	plate.add_theme_stylebox_override("panel", pill)
+	plate.mouse_filter = Control.MOUSE_FILTER_IGNORE
+	plate.add_child(heading)
+	add_child(plate)
+	plate.reset_size()
+	plate.position = Vector2((view.x - plate.size.x) * 0.5, inset.y + 20.0)
+
+	var number := 0
 	for chapter in Chapters.LIST:
+		number += 1
 		var id: String = chapter.id
 		var open := Chapters.is_open(id)
 		var centre: Vector2 = _marks[id]
-		var mark := TextureButton.new()
-		mark.texture_normal = UiTheme.piece("m_rune" if open else "m_lock")
-		mark.ignore_texture_size = true
-		mark.stretch_mode = TextureButton.STRETCH_KEEP_ASPECT_CENTERED
-		mark.size = Vector2.ONE * _mark_size
-		mark.position = centre - mark.size * 0.5
-		mark.focus_mode = Control.FOCUS_NONE
+		var r := _mark_size * (0.62 if id == selected else 0.5)
 		if open:
-			mark.pressed.connect(func() -> void:
+			var digit := UiTheme.label(str(number), int(r * 1.05), UiTheme.TEXT, true)
+			digit.add_theme_color_override("font_outline_color", Color(0.43, 0.2, 0.0))
+			digit.add_theme_constant_override("outline_size", 6)
+			digit.add_theme_constant_override("shadow_offset_y", 0)
+			digit.vertical_alignment = VERTICAL_ALIGNMENT_CENTER
+			digit.size = Vector2.ONE * r * 2.0
+			digit.position = centre - Vector2.ONE * r
+			digit.mouse_filter = Control.MOUSE_FILTER_IGNORE
+			add_child(digit)
+		else:
+			var lock := UiTheme.icon("lock", Vector2.ONE * r * 1.15)
+			lock.size = lock.custom_minimum_size
+			lock.position = centre - lock.size * 0.5
+			add_child(lock)
+		# Its name on a glass plate under the mark; only what is true about it.
+		var words := VBoxContainer.new()
+		words.add_theme_constant_override("separation", -5)
+		words.add_child(UiTheme.label(chapter.name, 23, UiTheme.TEXT, true))
+		if not open:
+			var soon := not Chapters.built(id)
+			words.add_child(UiTheme.label("KOMMER" if soon else "LÅST", 16, Color(1.0, 0.77, 0.43) if soon else UiTheme.DIM))
+		var tag := PanelContainer.new()
+		var glass := UiTheme.glass(19, 0.76, Color(1.0, 0.84, 0.43, 0.9) if id == selected else UiTheme.RIM, 8)
+		glass.content_margin_left = 18.0
+		glass.content_margin_right = 18.0
+		glass.content_margin_top = 3.0
+		glass.content_margin_bottom = 5.0
+		tag.add_theme_stylebox_override("panel", glass)
+		tag.mouse_filter = Control.MOUSE_FILTER_IGNORE
+		tag.add_child(words)
+		add_child(tag)
+		tag.reset_size()
+		tag.position = Vector2(clampf(centre.x - tag.size.x * 0.5, inset.x + 8.0, view.x - inset.z - tag.size.x - 8.0), centre.y + r + 9.0)
+		if open:
+			# The mark and its name can both be touched.
+			var touch := Button.new()
+			touch.flat = true
+			touch.focus_mode = Control.FOCUS_NONE
+			for state: String in ["normal", "hover", "pressed", "focus", "disabled"]:
+				touch.add_theme_stylebox_override(state, StyleBoxEmpty.new())
+			touch.position = Vector2(minf(centre.x - r - 8.0, tag.position.x), centre.y - r - 8.0)
+			touch.size = Vector2(maxf(centre.x + r + 8.0, tag.position.x + tag.size.x) - touch.position.x,
+				tag.position.y + tag.size.y - touch.position.y)
+			touch.pressed.connect(func() -> void:
 				Sound.play("click")
 				selected = id
 				build())
-		else:
-			mark.modulate = Color(0.9, 0.88, 0.86)
-			mark.mouse_filter = Control.MOUSE_FILTER_IGNORE
-		add_child(mark)
-		var label := UiTheme.label((chapter.name as String).to_upper(), name_size, UiTheme.INK if open else UiTheme.INK.darkened(0.1))
-		label.add_theme_color_override("font_shadow_color", Color(1.0, 0.93, 0.75, 0.5))
-		label.add_theme_constant_override("shadow_offset_y", 1)
-		label.size = Vector2(size.x * 0.3, name_size * 1.3)
-		label.position = centre + Vector2(-label.size.x * 0.5, _mark_size * 0.5 + 1.0)
-		label.mouse_filter = Control.MOUSE_FILTER_IGNORE
-		add_child(label)
-		if not open:
-			# Only what is true: not made yet, or not reached yet.
-			var note := UiTheme.label("KOMMER" if not Chapters.built(id) else "LÅST", maxi(12, name_size - 5), UiTheme.INK.lightened(0.15))
-			note.add_theme_color_override("font_shadow_color", Color.TRANSPARENT)
-			note.size = Vector2(size.x * 0.3, name_size)
-			note.position = label.position + Vector2(0.0, name_size * 1.18)
-			note.mouse_filter = Control.MOUSE_FILTER_IGNORE
-			add_child(note)
-		if id == selected:
-			# The longship: here the run starts.
-			var ship := UiTheme.icon("ship", Vector2.ONE * _mark_size * 0.95)
-			ship.size = ship.custom_minimum_size
-			ship.position = centre + Vector2(-_mark_size * 1.12, -_mark_size * 0.98)
-			add_child(ship)
+			add_child(touch)
 
-	var rose := _mark_size * 1.5
-	var compass := UiTheme.icon("compass", Vector2.ONE * rose)
-	compass.size = compass.custom_minimum_size
-	compass.modulate = Color(1, 1, 1, 0.85)
-	compass.position = Vector2(view.x - inset.z - rose - 14.0,
-		(at.y + size.y + 6.0) if upright else (view.y - inset.w - rose - 14.0))
-	add_child(compass)
-
-	var row := HBoxContainer.new()
-	row.add_theme_constant_override("separation", 36 if not upright else 16)
-	row.alignment = BoxContainer.ALIGNMENT_CENTER
-	row.add_child(_arrow("TILBAKE", true, func() -> void: closed.emit()))
-	row.add_child(_arrow("START", false, func() -> void: chosen.emit(selected)))
-	row.position = Vector2(0.0, view.y - inset.w - buttons - 2.0)
-	row.size = Vector2(view.x, buttons)
-	add_child(row)
+	# TILBAKE to the left and START to the right, at the bottom.
+	var low := view.y - inset.w - (40.0 if not upright else 46.0)
+	var leave := UiTheme.button("TILBAKE", func() -> void: closed.emit(), "g_back", "glass")
+	var start := UiTheme.button("START", func() -> void: chosen.emit(selected), "g_play", "primary")
+	UiTheme.dress(leave, "g_back", "glass", 72.0)
+	UiTheme.dress(start, "g_play", "primary", 86.0)
+	var side := 40.0 if not upright else 30.0
+	var wide_each := minf(300.0, (view.x - inset.x - inset.z - side * 2.0 - 20.0) * 0.5)
+	leave.size = Vector2(minf(253.0, wide_each), 72.0)
+	leave.position = Vector2(inset.x + side, low - 72.0)
+	start.size = Vector2(wide_each, 86.0)
+	start.position = Vector2(view.x - inset.z - side - start.size.x, low - 86.0)
+	add_child(leave)
+	add_child(start)
 
 
-## A carved wooden arrow sign with a word cut into it.
-func _arrow(text: String, left: bool, action: Callable) -> Button:
-	var b := Button.new()
-	b.text = text
-	b.focus_mode = Control.FOCUS_NONE
-	b.custom_minimum_size = Vector2(228, 100)
-	var sign := TextureRect.new()
-	sign.texture = UiTheme.piece("arrow")
-	sign.expand_mode = TextureRect.EXPAND_IGNORE_SIZE
-	sign.flip_h = left
-	sign.show_behind_parent = true
-	sign.mouse_filter = Control.MOUSE_FILTER_IGNORE
-	sign.set_anchors_preset(Control.PRESET_FULL_RECT)
-	b.add_child(sign)
-	for state in ["normal", "hover", "pressed", "focus", "disabled"]:
-		var s := StyleBoxEmpty.new()
-		# The word stands on the shaft, clear of the arrow's head.
-		s.content_margin_left = 62.0 if left else 14.0
-		s.content_margin_right = 14.0 if left else 62.0
-		b.add_theme_stylebox_override(state, s)
-	for state in ["font_color", "font_hover_color", "font_focus_color"]:
-		b.add_theme_color_override(state, UiTheme.CARVED)
-	b.add_theme_color_override("font_pressed_color", UiTheme.CARVED.darkened(0.3))
-	b.add_theme_font_size_override("font_size", UiTheme.fit_size(text, 140.0, 34))
-	b.pressed.connect(func() -> void: Sound.play("click"))
-	b.pressed.connect(action)
-	return b
-
-
-## The dotted golden path between the marks, and the light under those that are open.
+## The dotted trail between the marks, and the marks themselves.
 class _Path:
 	extends Control
 	var map: ChapterMap
 
 	func _draw() -> void:
 		var list := Chapters.LIST
+		var size := map._mark_size
+		var dot := UiTheme.piece("dot")
 		for i in list.size() - 1:
 			var a: Vector2 = map._marks[list[i].id]
 			var b: Vector2 = map._marks[list[i + 1].id]
 			var lit := Chapters.is_open(list[i].id) and Chapters.is_open(list[i + 1].id)
-			var across := (b - a).orthogonal() * (0.2 if i % 2 == 0 else -0.2)
+			var across := (b - a).orthogonal() * (0.12 if i % 2 == 0 else -0.12)
 			var bend := (a + b) * 0.5 + across
-			var steps := maxi(6, int(a.distance_to(b) / (map._mark_size * 0.27)))
+			var steps := maxi(6, int(a.distance_to(b) / 23.0))
 			for n in range(1, steps):
 				var t := float(n) / steps
 				var p := a.lerp(bend, t).lerp(bend.lerp(b, t), t)
-				if p.distance_to(a) < map._mark_size * 0.6 or p.distance_to(b) < map._mark_size * 0.6:
+				if p.distance_to(a) < size * 0.72 or p.distance_to(b) < size * 0.72:
 					continue
-				var r := map._mark_size * 0.062
-				draw_circle(p, r + 1.5, Color(0.35, 0.2, 0.08, 0.55 if lit else 0.3))
-				draw_circle(p, r, Color(1.0, 0.84, 0.4) if lit else Color(0.72, 0.58, 0.36, 0.7))
+				# (One small picture of a white dot with its shadow: all the dots are one draw call.)
+				draw_texture_rect(dot, Rect2(p - Vector2(8.0, 7.5), Vector2(16, 16)), false,
+					Color(1, 1, 1, 0.97) if lit else Color(0.86, 0.9, 0.95, 0.78))
 		for chapter in list:
-			if not Chapters.is_open(chapter.id):
-				continue
-			var chosen: bool = chapter.id == map.selected
-			var g := map._mark_size * (2.3 if chosen else 1.7)
-			draw_texture_rect(UiWidgets.glow(), Rect2(map._marks[chapter.id] - Vector2.ONE * g * 0.5, Vector2.ONE * g),
-				false, Color(1.0, 0.8, 0.3, 0.95 if chosen else 0.6))
+			var open := Chapters.is_open(chapter.id)
+			var picked: bool = chapter.id == map.selected
+			var centre: Vector2 = map._marks[chapter.id]
+			var r := size * (0.62 if picked else 0.5)
+			if picked:
+				var g := r * 4.4
+				draw_texture_rect(UiWidgets.glow(), Rect2(centre - Vector2.ONE * g * 0.5, Vector2.ONE * g), false, Color(1.0, 0.92, 0.6, 0.95))
+			draw_circle(centre + Vector2(0, 5), r + 1.0, Color(0, 0, 0, 0.32), true, -1.0, true)
+			draw_circle(centre, r, Color(1, 1, 1) if open else Color(0.84, 0.87, 0.92), true, -1.0, true)
+			draw_circle(centre, r - 5.0, Color(1.0, 0.72, 0.2) if open else Color(0.39, 0.44, 0.52), true, -1.0, true)
+			# (A lighter upper half, as on the buttons.)
+			draw_circle(centre - Vector2(0, r * 0.14), r * 0.76, Color(1.0, 0.84, 0.36) if open else Color(0.46, 0.51, 0.59), true, -1.0, true)

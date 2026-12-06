@@ -2,22 +2,20 @@
 
 importer="texture"
 type="CompressedTexture2D"
-uid="uid://dm32xeyqhymb1"
-path.s3tc="res://.godot/imported/ui_scroll.png-de0dbd53f219afc1182da83dfcf20305.s3tc.ctex"
-path.etc2="res://.godot/imported/ui_scroll.png-de0dbd53f219afc1182da83dfcf20305.etc2.ctex"
+uid="uid://bsus7i3wdpnhk"
+path="res://.godot/imported/ui_logo.png-63721ec3838e0f90560296f9a8daa6f4.ctex"
 metadata={
-"imported_formats": ["s3tc_bptc", "etc2_astc"],
-"vram_texture": true
+"vram_texture": false
 }
 
 [deps]
 
-source_file="res://textures/ui/ui_scroll.png"
-dest_files=["res://.godot/imported/ui_scroll.png-de0dbd53f219afc1182da83dfcf20305.s3tc.ctex", "res://.godot/imported/ui_scroll.png-de0dbd53f219afc1182da83dfcf20305.etc2.ctex"]
+source_file="res://textures/ui/ui_logo.png"
+dest_files=["res://.godot/imported/ui_logo.png-63721ec3838e0f90560296f9a8daa6f4.ctex"]
 
 [params]
 
-compress/mode=2
+compress/mode=0
 compress/high_quality=false
 compress/lossy_quality=0.7
 compress/uastc_level=0
@@ -39,4 +37,4 @@ process/normal_map_invert_y=false
 process/hdr_as_srgb=false
 process/hdr_clamp_exposure=false
 process/size_limit=0
-detect_3d/compress_to=1
+detect_3d/compress_to=0

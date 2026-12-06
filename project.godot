@@ -3,10 +3,14 @@ config_version=5
 [application]
 
 config/name="Viking Runner"
-config/version="0.19.0"
+config/version="0.20.0"
 config/quit_on_go_back=false
 run/main_scene="res://scenes/main.tscn"
 config/features=PackedStringArray("4.7", "Mobile")
+boot_splash/bg_color=Color(0.07, 0.14, 0.24, 1)
+boot_splash/stretch_mode=4
+boot_splash/image="res://textures/ui/ui_splash.png"
+config/icon="res://icon.png"
 
 [display]
 
@@ -15,6 +19,10 @@ window/size/viewport_height=720
 window/stretch/mode="canvas_items"
 window/stretch/aspect="expand"
 window/handheld/orientation=6
+
+[gui]
+
+theme/custom_font="res://fonts/Nunito-ExtraBold.ttf"
 
 [physics]
 

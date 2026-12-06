@@ -93,6 +93,16 @@ Nytt i v0.19.0:
   - en mystisk låt i Gravhaugen og en episk låt i de andre 2D-banene
 - **Lyd:** 25 lydeffekter fra Stable Audio Open (`tools/comfy/make_sfx.py`), blant annet øks (fire varianter som byttes på), skjold, fiender, fottrinn og spak.
 
+Nytt i v0.20.0:
+- **Nye menyer i stilen «Fjordglass»** (laget med ComfyUI, `tools/comfy/ui_paint.py` og `tools/make_ui_textures.py`):
+  - **Startmenyen:** et malt bilde av vikingen på brygga, en stor gul SPILL-knapp som glinser, brikker for rekord, mynter og runer, og fliser for Oppgraderinger, Kontroller og Innstillinger.
+  - **Resten av menyene:** kapittelkartet fyller hele skjermen. Pause, innstillinger, oppgraderinger, kontroller og «slutt på løpet» har mørke glasspaneler.
+  - **HUD:** glassbrikker med ikoner.
+  - **Skrift:** Nunito (OFL, `fonts/`).
+  - Spillverdenen tegnes ikke bak startmenyen.
+- **App-ikon:** vikinghodet på fjordblå bakgrunn, med adaptive lag for Android (`tools/make_app_icon.py`).
+- **Oppstartskjerm:** et malt fjordbilde med logoen, som glir over i startmenyen.
+
 ## Oppdatering
 Spillet sjekker GitHub ved oppstart (siste release). Finnes det en nyere versjon, dukker knappen «Ny versjon … – oppdater» opp nederst ved start av et løp og når løpet er over. Trykk på den, så lastes den nye versjonen ned inne i spillet (med en grønn fremdriftslinje over knappen), og Androids installasjon åpnes av seg selv: ett trykk på «Installer», så er den lagt over den gamle (data beholdes). Første gang ber Android deg tillate at Viking Runner installerer apper. På Windows åpnes nedlastingssiden i stedet. Versjonen som kjører, står nederst til venstre. Ved ny versjon bumpes `config/version` i `project.godot` sammen med `version/code` og `version/name` i `export_presets.cfg`.
 
