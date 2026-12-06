@@ -422,6 +422,7 @@ func _place_player() -> void:
 	var turn := 0.0 if climbing else -PI / 2.0 * facing
 	player.transform = global_transform * Transform3D(Basis(Vector3.UP, turn), Vector3(pos.x, pos.y, 0.0))
 	player.visible = _hurt <= 0.0 or fmod(_hurt, 0.2) > 0.08
+	player.anim_state = "jump" if not on_floor and not climbing else ("run" if absf(vel.x) > 0.5 else "idle")
 	_axe.visible = _attack > 0.0
 	if _attack > 0.0:
 		var u := 1.0 - _attack / tuning.pf_attack_time

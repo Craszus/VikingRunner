@@ -77,3 +77,39 @@ static func road(two_sided: bool) -> StandardMaterial3D:
 				m.cull_mode = BaseMaterial3D.CULL_DISABLED
 			_road.append(m)
 	return _road[1 if two_sided else 0]
+
+
+## Gives a model from ComfyUI/Blender the toon look and outline, keeping its
+## own textures.
+static func dress(root: Node) -> void:
+	for node: MeshInstance3D in root.find_children("*", "MeshInstance3D", true, false):
+		for i in node.mesh.get_surface_count():
+			var source := node.mesh.surface_get_material(i) as StandardMaterial3D
+			if source == null:
+				continue
+			var m: StandardMaterial3D = source.duplicate()
+			m.diffuse_mode = BaseMaterial3D.DIFFUSE_TOON
+			m.specular_mode = BaseMaterial3D.SPECULAR_DISABLED
+			m.metallic = 0.0
+			m.roughness = 1.0
+			m.normal_enabled = false
+			m.rim_enabled = true
+			m.rim = 0.3
+			m.rim_tint = 0.6
+			m.next_pass = _outline_material()
+			node.set_surface_override_material(i, m)
+
+
+## A character model (models/characters/<name>.glb) with its animations
+## looping, or null if there is none.
+static func character(name: String) -> Node3D:
+	var path := "res://models/characters/%s.glb" % name
+	if not ResourceLoader.exists(path):
+		return null
+	var model: Node3D = (load(path) as PackedScene).instantiate()
+	dress(model)
+	for anim: AnimationPlayer in model.find_children("*", "AnimationPlayer", true, false):
+		for loop: String in ["run", "idle", "slide"]:
+			if anim.has_animation(loop):
+				anim.get_animation(loop).loop_mode = Animation.LOOP_LINEAR
+	return model

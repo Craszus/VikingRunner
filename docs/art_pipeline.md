@@ -55,6 +55,16 @@ Til sammen under 100k trekanter på skjermen og under 150 tegnekall.
 - **Partikler:** tåke, støv, gnister fra runene og glør.
 - **Etterbehandling:** Glød og fargejustering mot gyllen tone. Ingen SSAO, SSR eller volumetrisk tåke.
 
+## Status (v0.13.0)
+
+- **Ferdig:**
+  - Steg 1–3: utseende, plankevei og hindre fra `tools/blender/make_props.py`.
+  - Vikingen og trollet: Pixal3D fra ett frontbilde, omtrent 75 s per modell, og så `tools/blender/prep_character.py`.
+- **Erfaring:**
+  - Pixal3D med ett bilde holdt; multiview trengtes ikke.
+  - Blenders bone heat-vekting feiler på AI-mesher, derfor vektes de etter avstand til beina.
+- **Neste:** de fem fiendene på samme måte, øks i hånden, broer med stolper og rekkverk, og hus.
+
 ## Rekkefølge for første milepæl
 
 1. Utseende først med dagens former: shader, konturer, himmel, lys, tåke og ett malt lag.

@@ -18,7 +18,7 @@ var _hit_before := false ## for the buzz when a hit lands
 var _countdown_left := 0.0 ## "countdown" state: 3-2-1 after continuing
 var debug_panel := DebugPanel.new()
 var camera := Camera3D.new()
-var troll: MeshInstance3D
+var troll: Node3D
 var warning_sound := AudioStreamPlayer.new()
 var warnings := 0
 var seed_value := 0
@@ -67,7 +67,21 @@ func _ready() -> void:
 	track.setup(tuning, seed_value)
 	add_child(player)
 	player.setup(tuning)
-	troll = Shapes.box(Vector3(1.4, 2.4, 1.0), Shapes.TROLL)
+	var troll_model := Props.character("troll")
+	if troll_model == null:
+		troll = Shapes.box(Vector3(1.4, 2.4, 1.0), Shapes.TROLL)
+	else:
+		# Feet on the road (the box was centred 1.2 m up), running the same way as you.
+		troll = Node3D.new()
+		# Smaller than modelled, so it does not hide you from the camera.
+		troll_model.position.y = -1.2
+		troll_model.rotation.y = PI
+		troll_model.scale = Vector3.ONE * 0.72
+		troll.add_child(troll_model)
+		var troll_anim: AnimationPlayer = troll_model.find_children("*", "AnimationPlayer", true, false).front()
+		if troll_anim != null and troll_anim.has_animation("run"):
+			troll_anim.autoplay = "run"
+			troll_anim.speed_scale = 1.3
 	troll.visible = false
 	add_child(troll)
 	add_child(camera)
@@ -446,6 +460,7 @@ func _close_room() -> void:
 	_restore_theme()
 	track.visible = true
 	player.visible = true
+	player.anim_state = ""
 	player.set_layout("full")
 	player.reset_pose()
 	input.clear()

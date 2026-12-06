@@ -28,6 +28,14 @@ var _shift_z := 0.0 ## left over along the road after crossing at a fork, fades 
 var cross := Callable() ## set by the game: steering out past the edge of a fork branch
 var _body: MeshInstance3D
 var _head: MeshInstance3D
+var _model: Node3D ## the viking (models/characters/viking.glb), if there is one
+var _anim: AnimationPlayer
+## Set by the 2D section ("run", "idle", "jump"); empty: the runner picks.
+var anim_state := "":
+	set(value):
+		anim_state = value
+		if value != "":
+			_play(value)
 
 
 func setup(game_tuning: GameTuning) -> void:
@@ -41,7 +49,21 @@ func setup(game_tuning: GameTuning) -> void:
 	add_child(_body)
 	_head = Shapes.box(Vector3(0.35, 0.25, 0.5), Shapes.PLAYER.lightened(0.4))
 	add_child(_head)
+	_model = Props.character("viking")
+	if _model != null:
+		add_child(_model)
+		_body.visible = false
+		_head.visible = false
+		_anim = _model.find_children("*", "AnimationPlayer", true, false).front()
 	_update_visual()
+
+
+func _play(state: String) -> void:
+	if _anim == null or not _anim.has_animation(state):
+		return
+	if _anim.current_animation != state:
+		_anim.play(state, 0.12)
+	_anim.speed_scale = 1.6 if state == "run" else 1.0
 
 
 func is_changing_lane() -> bool:
@@ -219,3 +241,11 @@ func _update_visual() -> void:
 	_body.position = feet + tilt * Vector3(0.0, h * 0.5, 0.0)
 	_head.basis = tilt
 	_head.position = feet + tilt * Vector3(0.0, h - 0.1, -0.3)
+	if _model != null:
+		# The model faces +Z; the runner runs towards -Z.
+		_model.basis = tilt * Basis(Vector3.UP, PI)
+		_model.position = feet
+		var state := anim_state
+		if state == "":
+			state = "jump" if jump_time >= 0.0 else ("slide" if slide_left > 0.0 else "run")
+		_play(state)
