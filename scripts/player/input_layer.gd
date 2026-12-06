@@ -17,6 +17,7 @@ var debug_touch := true ## three fingers open the debug panel (off in the 2D sec
 var buffer_time := 0.15
 var _queue: Array[Dictionary] = []
 var _fingers := {} ## finger index -> where its swipe started (null once used up)
+var _used_axis := {} ## finger index -> "x" or "y": the axis it has already swiped along
 
 
 func clear() -> void:
@@ -72,8 +73,13 @@ func _swipe(finger: int, position: Vector2, minimum: float) -> void:
 	var d: Vector2 = position - start
 	if d.length() < minimum * Settings.swipe:
 		return
+	var axis := "x" if absf(d.x) > absf(d.y) else "y"
+	if _used_axis.get(finger, "") == axis:
+		_fingers[finger] = position # keep following, so a later turn is measured from here
+		return
 	_fingers[finger] = position
-	if absf(d.x) > absf(d.y):
+	_used_axis[finger] = axis
+	if axis == "x":
 		press("right" if d.x > 0.0 else "left")
 	else:
 		press("slide" if d.y > 0.0 else "jump")
