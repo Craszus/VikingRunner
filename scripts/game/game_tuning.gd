@@ -22,6 +22,8 @@ extends Resource
 @export var hit_slow_factor := 0.85
 @export var hit_slow_time := 3.0
 @export var troll_window := 8.0
+@export var stagger_time := 1.5 ## s of staggering after bumping into the side of something
+@export var stagger_lane_change := 2.0 ## lane changes take this many times longer meanwhile
 
 @export_group("Camera")
 @export var camera_back := 6.0

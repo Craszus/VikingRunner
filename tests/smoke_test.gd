@@ -353,6 +353,12 @@ func _test_cart() -> void:
 	_check(game.run.troll_left > 0.0 and not game.run.over and game.player.lane == cart.lane + beside,
 		"side of a cart: stumble and bounce back (troll %.1f, lane %d, cart lane %d, h %.2f)" % [
 			game.run.troll_left, game.player.lane, cart.lane, game.player.height])
+	_check(game.player.stagger_left > 1.0, "staggers after the side bump")
+	# On its own (running on could bump into the next thing).
+	for i in int(60 * game.tuning.stagger_time) + 20:
+		game.player.step(DT, game.player.floor_y)
+	_check(game.player.stagger_left == 0.0 and absf(game.player.lateral - game.player.lane_x(game.player.lane)) < 0.01,
+		"stops staggering after %.1f s" % game.tuning.stagger_time)
 	game.free()
 
 

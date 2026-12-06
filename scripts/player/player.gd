@@ -13,6 +13,7 @@ var jump_time := -1.0 ## seconds since take-off, -1 on the ground
 var floor_y := 0.0
 var layout := "full" ## "full", "narrow" or "single", see Track.layout_at
 var fell_off := false
+var stagger_left := 0.0 ## > 0 while staggering after a side bump
 var can_fall := false ## true while actually on a bridge
 var drift_lane := 0 ## gap chunk: the lane that splits off (0: none)
 var drift := 0.0 ## and how far further out it is now
@@ -93,8 +94,15 @@ func set_layout(new_layout: String) -> void:
 	_move_to_lane(target, 0.35)
 
 
+## Back to the lane you came from, staggering.
 func bounce_back() -> void:
 	_move_to_lane(previous_lane)
+	stagger()
+
+
+## Rocks from side to side for a while, and changes lane more slowly.
+func stagger() -> void:
+	stagger_left = tuning.stagger_time
 
 
 func step(delta: float, floor_height := 0.0) -> void:
@@ -105,6 +113,7 @@ func step(delta: float, floor_height := 0.0) -> void:
 	else:
 		lateral = lane_x(lane)
 	slide_left = maxf(slide_left - delta, 0.0)
+	stagger_left = maxf(stagger_left - delta, 0.0)
 	if jump_time >= 0.0:
 		jump_time += delta
 		var u := jump_time / tuning.jump_airtime
@@ -152,6 +161,8 @@ func _steer(direction: int) -> void:
 
 func _move_to_lane(target: int, duration := -1.0) -> void:
 	_move_time = duration if duration > 0.0 else tuning.lane_change_time
+	if duration <= 0.0 and stagger_left > 0.0:
+		_move_time *= tuning.stagger_lane_change
 	if target != lane:
 		previous_lane = lane
 	lane = target
@@ -161,6 +172,14 @@ func _move_to_lane(target: int, duration := -1.0) -> void:
 
 func _update_visual() -> void:
 	var h := body_height()
+	# Staggering: a fading sway and tilt from side to side, about the feet.
+	var fade := stagger_left / tuning.stagger_time
+	var wobble := sin(stagger_left * 14.0) * fade
+	var sway := wobble * 0.25
+	var tilt := Basis(Vector3.BACK, wobble * 0.35)
+	var feet := Vector3(lateral + sway, height, 0.0)
 	_body.scale.y = h / tuning.player_height
-	_body.position = Vector3(lateral, height + h * 0.5, 0.0)
-	_head.position = Vector3(lateral, height + h - 0.1, -0.3)
+	_body.basis = tilt.scaled(Vector3(1.0, h / tuning.player_height, 1.0))
+	_body.position = feet + tilt * Vector3(0.0, h * 0.5, 0.0)
+	_head.basis = tilt
+	_head.position = feet + tilt * Vector3(0.0, h - 0.1, -0.3)

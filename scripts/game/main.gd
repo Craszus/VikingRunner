@@ -116,7 +116,7 @@ func step(delta: float) -> void:
 	# stops you. Only the side of a cart counts as a hit (it is an obstacle).
 	if player.is_changing_lane() and floor_y - player.height > STEP_UP:
 		var cart := track.floor_at(run.distance, player.lane, false) < floor_y - 0.01
-		player.bounce_back()
+		player.bounce_back() # staggers too
 		if cart:
 			run.hit(false)
 		floor_y = track.floor_at(run.distance, player.lane)
