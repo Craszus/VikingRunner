@@ -22,6 +22,7 @@ var _room_time := -1.0 ## >= 0 while in the placeholder 2D room
 var _camera_frame := Transform3D.IDENTITY
 var _troll_distance := 12.0
 var _troll_lateral := 0.0
+var _camera_side := 0.0 ## sideways camera offset, eased
 var _troll_swing := 0.0 ## sideways speed of the troll, m/s
 const TROLL_STIFFNESS := 40.0 ## about 1 Hz, so it lags a lane change by ~0.3 s
 const TROLL_DAMPING := 8.0 ## a little under critical: one small overshoot
@@ -239,7 +240,14 @@ func _place(delta: float) -> void:
 	# Position stays locked to the player; only rotation and lane offset lag.
 	_camera_frame.origin = frame.origin
 	var portrait := _fit_camera()
-	var side := player.lateral * (tuning.portrait_side if portrait else 0.6)
+	# Lane changes are followed only partly; on a lane that runs further out
+	# (side lane, village road) the camera centres on it, or it leaves the picture.
+	var follow := tuning.portrait_side if portrait else 0.6
+	if player.drift_lane != 0 and player.lane == player.drift_lane:
+		follow = lerpf(follow, 1.0, clampf(player.drift / 3.0, 0.0, 1.0))
+	var target_side := player.lateral * follow
+	_camera_side = target_side if delta == 0.0 else lerpf(_camera_side, target_side, weight)
+	var side := _camera_side
 	# Rise with the high route (not with jumps), and aim at the road ahead so
 	# ramps do not hide it or push the player out of the picture.
 	_camera_lift = lerpf(_camera_lift, player.floor_y, weight)
