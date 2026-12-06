@@ -450,8 +450,8 @@ func add_obstacle(obstacle_kind: String, offset: float, lane: int, lane_width: f
 
 ## Moves an obstacle into a side street on side `from` (-1 left, 1 right).
 ## slide_in() later brings it out into its lane.
-## A cart becomes a long wagon that stops across its lane and lane `beside`.
-func enter_from_side(o: Dictionary, from: int, lane_width: float, beside := 0) -> void:
+## A cart becomes a wagon that stops sideways in its lane.
+func enter_from_side(o: Dictionary, from: int, lane_width: float) -> void:
 	var offset: float = o.s - start_s
 	o.enter = from
 	o.from_x = from * (lane_width * 1.5 + 4.0)
@@ -462,9 +462,6 @@ func enter_from_side(o: Dictionary, from: int, lane_width: float, beside := 0) -
 	else:
 		o.node = ObstacleTypes.build("wagon")
 		o.depth = 2.2
-		o.half = lane_width * 0.5
-		o.target_x = (lane_x(o.lane, lane_width) + lane_x(beside, lane_width)) * 0.5
-		o.lanes = [o.lane, beside]
 	_attach(o.node)
 	_place_entering(o)
 	_add_street(offset, from, lane_width)

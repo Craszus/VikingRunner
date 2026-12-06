@@ -359,21 +359,22 @@ func _test_cart() -> void:
 
 ## A cart that rolled out of a side street is a long wagon across two lanes,
 ## without a ramp: head-on in either lane is a crash.
+## A cart out of a side street is a wagon that stops sideways in one lane.
 func _test_side_cart() -> void:
 	var entering := func(_c: Chunk, o: Dictionary) -> bool: return o.enter != 0
-	for which in 2:
-		var found := _obstacle_game("cart", entering, func(o: Dictionary) -> int: return o.lanes[which])
-		var game: Node = found[0]
-		var cart: Dictionary = found[1]
-		while game.run.distance < cart.s - 6.0:
-			game.step(DT)
-		_check(absf(absf(cart.x) - 1.25) < 0.01 and cart.lanes.size() == 2,
-			"wagon stands across lanes %s (x %.2f)" % [cart.lanes, cart.x])
-		game.run.invincible = false
-		while not game.run.over and game.run.distance < cart.s + 2.0:
-			game.step(DT)
-		_check(game.run.crashed, "head-on into a wagon in lane %d is a crash" % cart.lanes[which])
-		game.free()
+	var found := _obstacle_game("cart", entering)
+	var game: Node = found[0]
+	var cart: Dictionary = found[1]
+	var here: Chunk = game.track.chunk_at(cart.s)
+	while game.run.distance < cart.s - 6.0:
+		game.step(DT)
+	_check(absf(cart.x - here.lane_x(cart.lane, game.tuning.lane_width)) < 0.01 and not cart.has("lanes"),
+		"wagon stands in one lane (lane %d, x %.2f)" % [cart.lane, cart.x])
+	game.run.invincible = false
+	while not game.run.over and game.run.distance < cart.s + 2.0:
+		game.step(DT)
+	_check(game.run.crashed, "head-on into a wagon is a crash")
+	game.free()
 
 
 func _test_wall_cart() -> void:

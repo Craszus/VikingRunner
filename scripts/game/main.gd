@@ -26,7 +26,7 @@ var _camera_side := 0.0 ## sideways camera offset, eased
 var _upright := -1.0 ## 0 landscape camera, 1 upright camera, between while turning
 var camera_preview := false ## set by the debug panel: the run waits while the camera is tuned
 var _troll_swing := 0.0 ## sideways speed of the troll, m/s
-const LANDSCAPE_FOV := 65.0 ## vertical degrees
+const LANDSCAPE_FOV := 65.0 ## degrees across the short side (the height)
 const TURN_TIME := 0.8 ## s for the camera to move over when the screen is turned
 const TROLL_STIFFNESS := 40.0 ## about 1 Hz, so it lags a lane change by ~0.3 s
 const TROLL_DAMPING := 8.0 ## a little under critical: one small overshoot
@@ -65,6 +65,8 @@ func _ready() -> void:
 	debug_panel.setup(self)
 	add_child(debug_panel)
 	_warm_up_shaders()
+	get_viewport().size_changed.connect(func() -> void:
+		_apply_view(smoothstep(0.0, 1.0, maxf(_upright, 0.0))))
 	_camera_frame = track.frame_at(0.0)
 	_place(0.0)
 	reset_physics_interpolation()
@@ -299,27 +301,36 @@ func _swing_troll(delta: float) -> void:
 ## other. Returns how upright it is now, 0 to 1 (eased).
 func _fit_camera(delta: float) -> float:
 	var size := get_viewport().get_visible_rect().size
-	var portrait := size.y > size.x
-	var target := 1.0 if portrait else 0.0
+	var target := 1.0 if size.y > size.x else 0.0
 	if delta == 0.0 or _upright < 0.0:
 		_upright = target
 	else:
 		_upright = move_toward(_upright, target, delta / TURN_TIME)
 	var t := smoothstep(0.0, 1.0, _upright)
-	var aspect := size.x / size.y
-	# Both views as half widths at the near plane, for this screen shape.
-	var wide := camera.near * tan(deg_to_rad(LANDSCAPE_FOV * 0.5)) * aspect
-	var tall := camera.near * tan(deg_to_rad(tuning.portrait_fov * 0.5))
-	var half_width := lerpf(wide, tall, t)
+	_apply_view(t)
+	return t
+
+
+## The view is set across the screen's short side, so when the screen turns
+## everything keeps its size on it, as if one camera turned with the phone;
+## _fit_camera then eases it over to the other way's settings. Also called the
+## moment the screen changes shape, so no frame is drawn with the old shape.
+func _apply_view(t: float) -> void:
+	var size := get_viewport().get_visible_rect().size
+	var portrait := size.y > size.x
+	var short_fov := lerpf(LANDSCAPE_FOV, tuning.portrait_fov, t)
+	var half_short := camera.near * tan(deg_to_rad(short_fov * 0.5))
 	camera.projection = Camera3D.PROJECTION_FRUSTUM
-	camera.keep_aspect = Camera3D.KEEP_WIDTH
-	camera.size = half_width * 2.0
-	camera.frustum_offset = Vector2(0.0, -tuning.portrait_shift * t * half_width / aspect)
+	camera.keep_aspect = Camera3D.KEEP_WIDTH if portrait else Camera3D.KEEP_HEIGHT
+	camera.size = half_short * 2.0
+	# The same tilt of the picture whichever way the screen is turned, so
+	# it does not jump when turning back while it is still easing.
+	var ratio := maxf(size.x, size.y) / minf(size.x, size.y)
+	camera.frustum_offset = Vector2(0.0, -tuning.portrait_shift * t * half_short * ratio)
 	# The HUD is laid out for a 1280 x 720 screen turned the same way.
 	var base := Vector2i(720, 1280) if portrait else Vector2i(1280, 720)
 	if get_window().content_scale_size != base:
 		get_window().content_scale_size = base
-	return t
 
 
 func _build_environment() -> void:
