@@ -119,8 +119,8 @@ func _prebuild() -> void:
 	# reaches a stretch of them.
 	GroundArt.material()
 	for piece: String in ["trestle", "trestle_far", "trestle_narrow", "trestle_top", "trestle_crane", "pier_bent",
-			"pier_narrow", "banner_post", "gallows", "rock", "cairn", "cliff", "pine", "pine_far", "big_pine", "log",
-			"stump", "bush", "tuft", "house", "frame", "cross_beam", "pine_small", "fern", "stage_arms", "stage_goods",
+			"pier_narrow", "banner_post", "gallows", "rock", "rock_b", "cairn", "cliff", "pine", "pine_far", "big_pine", "log",
+			"stump", "bush", "bush_b", "grass", "house", "frame", "cross_beam", "pine_small", "fern", "stage_arms", "stage_goods",
 			"stage_farm", "wheelbarrow", "pots", "brazier"]:
 		TrackArt.mesh(piece)
 	Fauna.mesh()
@@ -133,6 +133,7 @@ func _prebuild() -> void:
 	# Both versions of the materials that have two (TrackArt.set_solid).
 	GroundArt.material(true)
 	TrackArt.material(false, true)
+	TrackArt.stone_material(true)
 	# Two of each, since two of a kind can be on the road at once (more of
 	# plain road: POOLED). And of each as a plank deck and as a path on the
 	# land (little is built for those: the ground is made as the chunk is used).
@@ -203,6 +204,16 @@ func update(player_s: float, speed: float) -> void:
 func frame_at(s: float) -> Transform3D:
 	var chunk := chunks[_index_of(s)]
 	return chunk.frame_at(clampf(s - chunk.start_s, 0.0, chunk.length))
+
+
+## While the track dissolves into a 2D section or back out of one (the
+## shaders' world_gone, set by the game), all of it is drawn with the
+## materials that can fade; afterwards the chunks close by go back to theirs.
+func set_dissolving(on: bool) -> void:
+	Chunk.all_fading = on
+	if on:
+		for chunk in chunks:
+			chunk.set_near(false)
 
 
 ## Moves the whole world so the player is near the origin again.
@@ -379,7 +390,18 @@ func _spawn(speed: float) -> void:
 		sides = Envs.DATA[env].sides.duplicate()
 		if stretch.water_side > 0:
 			sides.reverse()
+	# Where its planks meet land (looks only, Chunk._dress_joins): the land's
+	# environment, or "" where the chunk before or after is a deck or a plank
+	# crossing too.
+	var env_after: String = plan.env_at(_next_s + chunk.length)
+	var land_before := ""
+	if _last_ground and not chunks.is_empty() and chunks[-1].kind != "bridge" and chunks[-1].kind != "fork":
+		land_before = chunks[-1].env
+	var land_after := ""
+	if Envs.is_ground(env_after) and (_plan.is_empty() or _plan[0] != "bridge"):
+		land_after = env_after
 	chunk.art = {"seed": _art_seed, "sides_to": sides, "sides_from": _last_sides if _last_ground else sides,
+		"land_before": land_before, "land_after": land_after,
 		# A rock face closes the land where a deck begins, and where the land
 		# of a fork (two paths wide) meets the narrower land after it.
 		"cap_start": on_ground and not chunks.is_empty() and (not _last_ground or chunks[-1].kind == "fork"),

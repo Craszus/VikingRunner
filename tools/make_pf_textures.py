@@ -28,14 +28,14 @@ OUT = os.path.join(ROOT, "textures", "pf")
 
 # --- Surfaces that repeat ------------------------------------------------------
 
-TILE = 1024
+TILE = 512
 ## name: (metres a repeat covers, brightness, saturation, tint, picture)
 ## Turf is the one painted for the runner's ground (art/generated/env).
 TILES = {
-    "stone": (5.0, 1.0, 1.0, (1, 1, 1), "tex_stone"),
+    "stone": (5.0, 1.0, 0.6, (1, 1, 0.97), "mat_stone_a", (0.3, 0.1, 0.7, 0.9)),
     "planks": (4.0, 1.0, 1.0, (1, 1, 1), "tex_planks"),
     "logs": (4.0, 0.8, 0.85, (1, 0.97, 0.93), "tex_logs"),
-    "rock": (5.0, 0.84, 0.6, (0.97, 1.0, 1.02), "tex_rock"),
+    "rock": (5.0, 0.8, 0.62, (0.97, 1.0, 1.04), "mat_cliff_a", (0.3, 0.1, 0.7, 0.9)),
     "turf": (4.0, 1.0, 1.0, (1, 1, 1), "nat:tex_grass"),
     "timber": (4.0, 0.72, 0.9, (1, 0.97, 0.94), "tex_timber"),
     "hull": (5.0, 0.62, 0.85, (1, 0.96, 0.92), "tex_hull"),
@@ -90,16 +90,19 @@ def soft_tile(a, band=0.1):
 
 def tiles():
     sheet = np.zeros((TILE * 2, TILE * 4, 3))
-    for i, (name, (_, gain, sat, tint, src)) in enumerate(TILES.items()):
+    for i, (name, info) in enumerate(TILES.items()):
+        _, gain, sat, tint, src = info[:5]
         stem, folder = load(src)
         path = os.path.join(folder, stem + ".png")
         if not os.path.exists(path):
             print("missing", path)
             continue
-        im = Image.open(path).convert("RGB").resize((TILE, TILE), Image.LANCZOS)
+        im = Image.open(path).convert("RGB")
+        if len(info) > 5:
+            box = info[5]
+            im = im.crop((int(box[0] * im.width), int(box[1] * im.height), int(box[2] * im.width), int(box[3] * im.height)))
+        im = im.resize((TILE, TILE), Image.LANCZOS)
         a = np.asarray(im, float) / 255.0
-        if name == "stone":
-            a = cool(a)
         a = soft_tile(even(a))
         grey = a.mean(axis=2, keepdims=True)
         a = np.clip((grey + (a - grey) * sat) * gain * np.array(tint), 0, 1)
@@ -134,24 +137,31 @@ PIECES = {
     "weapons": ("cut_weapons", 280, "cut"),
     "fur": ("cut_fur", 300, "cut"),
     "hearth": ("cut_hearth", 400, "cut+glow"),
-    "niche": ("cut_niche", 448, "cut"),
-    "column": ("cut_column", 512, "cut"),
+    "niche": ("cut_niche", 380, "cut"),
+    "column": ("cut_column", 440, "cut"),
     "arch": ("cut_arch", 448, "cut+glow"),
     "door": ("cut_door", 448, "cut+glow"),
     "house": ("cut_house", 512, "cut"),
-    "cliff": ("cut_cliff", 640, "cut"),
-    "statue": ("cut_statue", 448, "cut"),
-    "frame": ("cut_frame", 512, "cut"),
+    "cliff": ("cut_cliff", 520, "cut"),
+    "statue": ("cut_statue", 380, "cut"),
+    "frame": ("cut_frame", 420, "cut"),
     "banner": ("cut_banner", 400, "cut"),
     "gate": ("cut_gate", 448, "cut"),
     "spikes": ("cut_spikes", 300, "cut"),
     "chest": ("cut_chest", 256, "cut"),
-    "prow": ("cut_prow", 640, "cut"),
-    "sail": ("cut_sail", 768, "cut"),
-    "rigging": ("cut_rigging", 512, "cut"),
-    "edge_grass": ("edge_grass", 768, "cut"),
+    "prow": ("cut_prow", 560, "cut"),
+    "mast": ("cut_mast", 760, "cut"),
+    "stern": ("cut_stern", 560, "cut"),
+    "wave": ("cut_wave", 768, "cut"),
+    "longship": ("cut_longship", 320, "cut"),
+    "cliff_fall": ("cut_cliff_fall", 520, "cut"),
+    "spruce": ("cut_pines", 460, "even3"),
+    "ropefence": ("cut_ropefence", 320, "cut"),
+    "boulders": ("cut_boulders", 300, "cut"),
+    "roots_hang": ("cut_roots_hang", 420, "cut"),
+    "rubble": ("cut_rubble", 320, "cut"),
+    "rigging": ("cut_rigging", 380, "cut"),
     "edge_moss": ("edge_moss", 768, "cut"),
-    "edge_turfroof": ("edge_turfroof", 768, "cut"),
     "edge_bridge": ("edge_bridge", 768, "cut"),
     "edge_beam": ("edge_beam", 768, "cut"),
     "edge_timber": ("edge_timber", 768, "cut"),
@@ -159,13 +169,9 @@ PIECES = {
     "flame": ("glow_flame", 256, "add"),
     "fire": ("glow_fire", 384, "add"),
     # Plants painted for the runner's roadside (art/generated/env).
-    "pine_a": ("nat:nat_pine_a", 512, "cut"),
-    "pine_b": ("nat:nat_pine_b", 512, "cut"),
-    "bush": ("nat:nat_bush", 256, "cut"),
     "fern": ("nat:nat_fern", 200, "cut"),
     "grass": ("nat:nat_grass", 200, "cut"),
-    "mossbranch": ("nat:nat_mossbranch", 400, "cut"),
-    "bough": ("nat:nat_bough", 512, "cut"),
+    "bough": ("nat:nat_bough", 400, "cut"),
 }
 
 
@@ -291,6 +297,14 @@ def atlas():
         kind = how.split("+")[0]
         if kind == "add":
             parts = {name: added(stem)}
+        elif kind == "even3":
+            whole = cut(src)
+            third = whole.shape[1] // 3
+            parts = {}
+            for i in range(3):
+                part = whole[:, i * third:(i + 1) * third]
+                ys, xs = np.where(part[:, :, 3] > 0.3)
+                parts["%s_%s" % (name, "abc"[i])] = part[ys.min():ys.max() + 1, xs.min():xs.max() + 1]
         elif kind == "cut3":
             parts = {"%s_%s" % (name, "abc"[i]): p for i, p in enumerate(split3(cut(src)))}
         else:
@@ -310,6 +324,15 @@ def atlas():
             pieces[key] = fit(rgba, longest)
     if "banner" in pieces:
         pieces["banner_grey"] = grey_cloth(pieces["banner"])
+    # The painted water of the sea's backdrop, as a strip that repeats.
+    sea_path = os.path.join(SRC, "bg_sea.png")
+    if os.path.exists(sea_path):
+        im = Image.open(sea_path).convert("RGB")
+        im = im.crop((0, int(im.height * 0.7), im.width, int(im.height * 0.97))).resize((1024, 104), Image.LANCZOS)
+        a = np.asarray(im, float) / 255.0
+        # Its top edge fades out, so rows of it lie over each other.
+        fade = smooth(np.arange(a.shape[0]) / 26.0)[:, None] * np.ones((1, a.shape[1]))
+        pieces["sea"] = np.dstack([a, fade])
     pieces.update(made())
     # Shelves, tallest first.
     sheet = np.zeros((ATLAS_H, ATLAS_W, 4))
@@ -338,8 +361,15 @@ def backdrops():
     for name in ("barrow", "longhouse", "fjord", "sea"):
         path = os.path.join(SRC, "bg_%s.png" % name)
         if os.path.exists(path):
-            Image.open(path).convert("RGB").resize((2048, 768), Image.LANCZOS).save(
-                os.path.join(OUT, "bg_%s.png" % name))
+            im = Image.open(path).convert("RGB").resize((2048, 768), Image.LANCZOS)
+            if name == "fjord":
+                # Cooler and a little deeper: the play plane is what is warm.
+                a = np.asarray(im, float) / 255.0
+                grey = a.mean(axis=2, keepdims=True)
+                a = (grey + (a - grey) * 0.85) * np.array((0.9, 0.95, 1.02))
+                a = np.clip((a - 0.5) * 1.08 + 0.46, 0, 1)
+                im = Image.fromarray((a * 255).astype(np.uint8))
+            im.save(os.path.join(OUT, "bg_%s.png" % name))
 
 
 IMPORT = """[remap]

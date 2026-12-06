@@ -102,7 +102,101 @@ void light() {
 }
 "
 ## The pieces drawn with the foliage material.
-const FOLIAGE := ["pine", "pine_small", "pine_far", "big_pine", "fern", "tuft"]
+const FOLIAGE := ["pine", "pine_small", "pine_far", "big_pine", "fern", "tuft", "bush", "bush_b"]
+
+## Boulders, cairns and crags (docs/references/runner_shore_path.jpg): the
+## painted rock of the cliffs beside the path (GroundArt's texture array, so
+## no texture of their own), laid on from the side each face looks to, in
+## metres whatever the size of the copy, times the vertex colour, which says
+## where the light falls and where the stone is damp (tools/blender/
+## make_env.py, boulder). Moss grows on what faces up, more on some stones
+## than on others, in ragged patches (by the height painted in the rock).
+## Lit in two soft tones (light()).
+## Faces whose UV.x is under 0.25 are turf, not rock (the top of a crag):
+## the grass of the path's verge, in the vertex colour.
+const STONE_SHADER := "
+shader_type spatial;
+render_mode specular_disabled;
+uniform sampler2DArray layers : source_color, filter_linear_mipmap, repeat_enable;
+uniform float rock_layer = 5.0;
+uniform float grass_layer = 3.0;
+//FADE_UNIFORMS
+varying vec3 place;
+varying vec3 facing;
+varying float mossy;
+void vertex() {
+	//FADE_VERTEX
+	place = mat3(MODEL_MATRIX) * VERTEX;
+	facing = normalize(mat3(MODEL_MATRIX) * NORMAL);
+	mossy = fract(float(INSTANCE_ID) * 0.618 + 0.2);
+}
+void fragment() {
+	//FADE_FRAGMENT
+	vec3 n = abs(facing);
+	vec2 uv = n.y > max(n.x, n.z) ? place.xz : (n.x > n.z ? place.zy : place.xy);
+	vec3 tint = pow(COLOR.rgb, vec3(2.2));
+	if (UV.x < 0.25) {
+		vec4 t = texture(layers, vec3(place.xz * 0.25, grass_layer));
+		ALBEDO = t.rgb * (0.45 + 3.2 * tint);
+	} else {
+		vec4 t = texture(layers, vec3(uv * 0.3, rock_layer));
+		vec3 c = t.rgb * tint * 1.9;
+		float moss = smoothstep(0.42, 0.6, facing.y * 0.75 + (t.a - 0.5) * 0.55 + mossy * 0.34 - 0.36);
+		vec3 green = mix(vec3(0.09, 0.13, 0.045), vec3(0.2, 0.25, 0.08), t.a) * (0.5 + tint.g);
+		ALBEDO = mix(c, green, moss * 0.9);
+	}
+	ROUGHNESS = 1.0;
+}
+void light() {
+	// Painted light: two tones with a soft step between, and the faces
+	// turned from the sun still take a share of it (the runner mostly sees
+	// those), so a stone is never a black lump.
+	float lit = smoothstep(-0.2, 0.3, dot(NORMAL, LIGHT));
+	DIFFUSE_LIGHT += ATTENUATION * LIGHT_COLOR * (0.34 + 0.66 * lit) / PI;
+}
+"
+## The pieces drawn with the stone material.
+const STONE := ["rock", "rock_b", "cairn", "cliff"]
+
+## Small plants along the path (GroundArt, tufts): grass tufts tall and
+## short, a weed, a fern sprig, all in one sheet of equal cells in the
+## foliage atlas (tools/make_env_textures.py, TUFTS) and all one mesh, so a
+## chunk's worth is one draw call. Each copy picks its cell (custom x, y: how
+## far its picture lies from the first cell's). Cut out pixel by pixel, not
+## blended, like the rest of the foliage. They sway in the wind: the tops
+## lean over, the roots stay put (custom z: how much); it costs a few sines
+## per vertex and nothing on the CPU.
+const TUFT_SHEET := Rect2(0.5, 0.5, 0.5, 0.25) ## of the atlas (0..1)
+const TUFT_CELL := 0.125 ## one cell of it, both ways
+const TUFT_SHADER := "
+shader_type spatial;
+render_mode cull_disabled, specular_disabled;
+uniform sampler2D atlas : source_color, filter_linear_mipmap, repeat_disable;
+//FADE_UNIFORMS
+void vertex() {
+	UV += INSTANCE_CUSTOM.xy;
+	vec3 w = MODEL_MATRIX[3].xyz;
+	// Gusts roll over the land; every tuft also trembles by itself.
+	float gust = sin(TIME * 0.9 + w.x * 0.11 + w.z * 0.07);
+	float push = 0.55 + 0.45 * gust + 0.5 * sin(TIME * 2.3 + w.x * 0.9 + w.z * 0.7)
+			+ 0.22 * sin(TIME * 4.1 + w.x * 2.3 - w.z * 1.7);
+	// The wind's way in the tuft's own space, in metres whatever its size.
+	vec3 way = vec3(0.8, 0.0, 0.6) * mat3(MODEL_MATRIX) / dot(MODEL_MATRIX[0].xyz, MODEL_MATRIX[0].xyz);
+	VERTEX += way * push * 0.07 * length(MODEL_MATRIX[1].xyz) * VERTEX.y * VERTEX.y * INSTANCE_CUSTOM.z;
+	//FADE_VERTEX
+}
+void fragment() {
+	//FADE_FRAGMENT
+	vec4 t = texture(atlas, UV);
+	ALBEDO = t.rgb * pow(COLOR.rgb, vec3(2.2));
+	ALPHA = t.a;
+	ALPHA_SCISSOR_THRESHOLD = 0.35;
+	ROUGHNESS = 1.0;
+}
+void light() {
+	DIFFUSE_LIGHT += ATTENUATION * LIGHT_COLOR * 0.5 / PI;
+}
+"
 
 ## The horizon: beyond the fog, so it is lit softly here and paled towards
 ## the colour of the air by how far off it is (the copy's custom z).
@@ -111,11 +205,18 @@ shader_type spatial;
 render_mode unshaded, fog_disabled;
 uniform vec3 sun_from;
 uniform vec3 air : source_color;
+global uniform float world_gone;
 varying float haze;
 void vertex() {
 	haze = INSTANCE_CUSTOM.z;
 }
 void fragment() {
+	if (world_gone > 0.001) {
+		float gone_n = fract(52.9829189 * fract(dot(floor(FRAGCOORD.xy), vec2(0.06711056, 0.00583715))));
+		if (gone_n >= 1.0 - world_gone) {
+			discard;
+		}
+	}
 	vec3 n = normalize((INV_VIEW_MATRIX * vec4(NORMAL, 0.0)).xyz);
 	float lit = smoothstep(-0.15, 0.5, dot(n, sun_from));
 	vec3 shade = mix(vec3(0.60, 0.66, 0.86), vec3(1.12, 1.02, 0.9), lit);
@@ -147,6 +248,9 @@ const FADE_BAND := 14.0
 const NEVER := -100.0 ## a start long ago: fully there
 const FADE_UNIFORMS := "
 global uniform float fade_clock;
+// How far the whole runner world has dissolved, 0 to 1, as it turns into a
+// 2D section and back (main.gd).
+global uniform float world_gone;
 // x: fade_clock when it began to appear (y = 0) or to go (y = 1);
 // z, w: drawn from and to these distances from the camera (0: no limit).
 instance uniform vec4 fade_set : instance_index(0) = vec4(-100.0, 0.0, 0.0, 0.0);
@@ -162,6 +266,7 @@ const FADE_VERTEX := "{
 		if (fade_set.z > 0.0) {
 			fade_v *= smoothstep(fade_set.z - 14.0, fade_set.z, fade_d);
 		}
+		fade_v *= 1.0 - world_gone;
 		// Going, or the far version of something: the other half of the pixels.
 		fade = vec2(fade_v, (fade_set.y > 0.5) != (fade_set.z > 0.0) ? 1.0 : 0.0);
 	}"
@@ -222,18 +327,18 @@ static func set_solid(node: GeometryInstance3D, near: Material, far: Material = 
 
 ## One of everything the track is drawn with, for the game to show for a
 ## moment at the start (main.gd, _warm_up_shaders): wood as many copies and
-## as one mesh, fading and solid, foliage, the land in both versions, the
-## shafts of light and the animals.
+## as one mesh, fading and solid, foliage, tufts, the land in both versions and the
+## dirt over plank ends, the shafts of light and the animals.
 static func warm_up() -> Node3D:
 	var root := Node3D.new()
-	for name: String in ["plank", "pine", "rail_post"]:
+	for name: String in ["plank", "pine", "rail_post", "grass", "rock"]:
 		var batch := Batch.new(name)
 		batch.add(Transform3D.IDENTITY)
 		var node := batch.node()
 		root.add_child(node)
-		if name == "plank":
+		if name == "plank" or name == "rock":
 			var solid := batch.node()
-			solid.material_override = material(false, true)
+			solid.material_override = material(false, true) if name == "plank" else stone_material(true)
 			root.add_child(solid)
 	root.add_child(far_deck(far_begin()))
 	var spec := GroundArt.Spec.new()
@@ -246,12 +351,49 @@ static func warm_up() -> Node3D:
 	solid_land.material_override = GroundArt.material(true)
 	root.add_child(solid_land)
 	root.add_child(GroundArt.shafts(spec, Color.WHITE))
+	root.add_child(GroundArt.spill(spec.frame, Callable(), 0.0, spec.data, 0, 2.0, 1, [[-1.0, 1.0, 0.5, 2]], 2.0))
 	return root
 
 
 static var _meshes := {}
 static var _materials := {}
 static var _foliage: ShaderMaterial
+static var _stone: ShaderMaterial
+static var _stone_solid: ShaderMaterial
+
+
+## The mesh all tufts are drawn with: two crossed cards a metre wide and
+## tall, standing on the origin, showing the first cell of the sheet; darker
+## towards the ground they stand in. A row of vertices half way up, so they
+## bend in the wind.
+static func tuft_mesh() -> ArrayMesh:
+	var st := SurfaceTool.new()
+	st.begin(Mesh.PRIMITIVE_TRIANGLES)
+	st.set_normal(Vector3.UP)
+	var inset := 1.0 / 2048.0
+	for k in 2:
+		var side := Vector3(cos(0.4 + k * PI * 0.5), 0.0, sin(0.4 + k * PI * 0.5)) * 0.5
+		for row in 2:
+			var corners: Array = [] # [place, uv, shade]
+			for v: float in [row * 0.5, row * 0.5 + 0.5]:
+				for u: float in [0.0, 1.0]:
+					corners.append([side * (u * 2.0 - 1.0) + Vector3(0.0, v, 0.0),
+						Vector2(TUFT_SHEET.position.x + lerpf(inset, TUFT_CELL - inset, u),
+								TUFT_SHEET.position.y + lerpf(TUFT_CELL - inset, inset, v)),
+						lerpf(0.7, 1.0, smoothstep(0.0, 0.7, v))])
+			for i: int in [0, 1, 3, 0, 3, 2]:
+				var shade: float = corners[i][2]
+				st.set_color(Color(shade, shade, shade))
+				st.set_uv(corners[i][1])
+				st.add_vertex(corners[i][0])
+	var result := st.commit()
+	var shader := Shader.new()
+	shader.code = with_fade(TUFT_SHADER)
+	var m := ShaderMaterial.new()
+	m.shader = shader
+	m.set_shader_parameter("atlas", load("res://textures/env/foliage_atlas.png"))
+	result.surface_set_material(0, m)
+	return result
 
 
 static func foliage_material() -> ShaderMaterial:
@@ -262,6 +404,25 @@ static func foliage_material() -> ShaderMaterial:
 		_foliage.shader = shader
 		_foliage.set_shader_parameter("atlas", load("res://textures/env/foliage_atlas.png"))
 	return _foliage
+
+
+## The material of boulders and crags (STONE_SHADER); `solid`: the version
+## that cannot fade (see set_solid).
+static func stone_material(solid := false) -> ShaderMaterial:
+	if _stone == null:
+		for fading: bool in [true, false]:
+			var shader := Shader.new()
+			shader.code = with_fade(STONE_SHADER, fading)
+			var m := ShaderMaterial.new()
+			m.shader = shader
+			m.set_shader_parameter("layers", load("res://textures/env/ground_layers.png"))
+			m.set_shader_parameter("rock_layer", Envs.layer("rock"))
+			m.set_shader_parameter("grass_layer", Envs.layer("grass"))
+			if fading:
+				_stone = m
+			else:
+				_stone_solid = m
+	return _stone_solid if solid else _stone
 
 
 ## The shared material; `far` pieces (the horizon) are not touched by fog.
@@ -291,13 +452,20 @@ static func material(far := false, solid := false) -> ShaderMaterial:
 ## The mesh of models/track/<name>.glb, with the shared material.
 static func mesh(name: String, far := false) -> Mesh:
 	var key := name + ("|far" if far else "")
+	if not _meshes.has(key) and name == "grass":
+		_meshes[key] = tuft_mesh()
 	if not _meshes.has(key):
 		var scene: Node = (load("res://models/track/%s.glb" % name) as PackedScene).instantiate()
 		var found: MeshInstance3D = scene.find_children("*", "MeshInstance3D", true, false)[0]
 		var source := found.mesh
 		var copy := ArrayMesh.new()
 		copy.add_surface_from_arrays(Mesh.PRIMITIVE_TRIANGLES, source.surface_get_arrays(0))
-		copy.surface_set_material(0, foliage_material() if FOLIAGE.has(name) else material(far))
+		if FOLIAGE.has(name):
+			copy.surface_set_material(0, foliage_material())
+		elif STONE.has(name) and not far:
+			copy.surface_set_material(0, stone_material())
+		else:
+			copy.surface_set_material(0, material(far))
 		scene.free()
 		_meshes[key] = copy
 	return _meshes[key]
@@ -357,9 +525,10 @@ class Batch:
 		if range_end > 0.0 or range_begin > 0.0:
 			TrackArt.set_range(result, range_begin, range_end, (_high - _low).length() * 0.5 + 6.0)
 		# Wood that is always there, or goes only far off, need not fade close by.
-		if not far and not TrackArt.FOLIAGE.has(name) and range_begin == 0.0 \
+		if not far and not TrackArt.FOLIAGE.has(name) and name != "grass" and range_begin == 0.0 \
 				and (range_end == 0.0 or range_end >= TrackArt.SOLID_RANGE):
-			TrackArt.set_solid(result, TrackArt.material(false, true))
+			TrackArt.set_solid(result, TrackArt.stone_material(true) if TrackArt.STONE.has(name)
+					else TrackArt.material(false, true))
 		return result
 
 
@@ -501,6 +670,18 @@ static func _plank(batch: Batch, rng: RandomNumberGenerator, at: Transform3D, le
 	elif kind < 0.29:
 		tint = Color(0.96, 0.78, 0.62) # warm
 	batch.add(at * local, tint.darkened(rng.randf() * 0.16), Vector2(rng.randf(), rng.randf() * 0.48), 0.0, 1.0)
+
+
+## A board left lying where a deck ends on the land (Chunk._plank_join):
+## old and dirty, askew by `yaw`, its far edge tipped `tip` (radians) down
+## into the dirt, its top `drop` under the surface at the middle.
+static func loose_plank(batch: Batch, rng: RandomNumberGenerator, at: Transform3D, left: float, right: float,
+		deep: float, yaw: float, tip: float, drop: float) -> void:
+	var turn := Basis(Vector3.UP, yaw) * Basis(Vector3.RIGHT, tip)
+	var local := Transform3D(turn * Basis.from_scale(Vector3((right - left) / PLANK_LENGTH, 1.0, deep)),
+			Vector3((left + right) * 0.5, -drop, 0.0))
+	var tint: Color = PLANK_TINTS[rng.randi() % PLANK_TINTS.size()] * Color(0.8, 0.74, 0.7)
+	batch.add(at * local, tint.darkened(rng.randf() * 0.2), Vector2(rng.randf(), rng.randf() * 0.48), 0.0, 1.0)
 
 
 ## A line of beams under the deck, through x (and lift) from `from` to `to`.

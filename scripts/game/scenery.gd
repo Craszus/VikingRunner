@@ -24,8 +24,10 @@ const SKY_SHADER := "
 shader_type sky;
 uniform vec3 top : source_color;
 uniform vec3 horizon : source_color;
+uniform float melt = 0.0;
+uniform vec3 melt_color : source_color;
 void sky() {
-	COLOR = mix(horizon, top, pow(clamp(EYEDIR.y, 0.0, 1.0), 0.5));
+	COLOR = mix(mix(horizon, top, pow(clamp(EYEDIR.y, 0.0, 1.0), 0.5)), melt_color, melt);
 }
 "
 
@@ -39,6 +41,8 @@ uniform float veil = 0.0;
 uniform vec3 veil_color : source_color;
 uniform vec3 top : source_color;
 uniform vec3 horizon : source_color;
+uniform float melt = 0.0;
+uniform vec3 melt_color : source_color;
 varying vec3 dir;
 void vertex() {
 	dir = (MODEL_MATRIX * vec4(VERTEX, 1.0)).xyz - CAMERA_POSITION_WORLD;
@@ -51,7 +55,7 @@ void fragment() {
 	// The top of the painting melts into the sky behind it.
 	vec3 sky = mix(horizon, top, pow(clamp(normalize(dir).y, 0.0, 1.0), 0.5));
 	c = mix(sky, c, smoothstep(0.0, 0.3, UV.y));
-	ALBEDO = mix(c, veil_color, veil);
+	ALBEDO = mix(mix(c, veil_color, veil), melt_color, melt);
 }
 "
 
@@ -64,6 +68,8 @@ uniform vec3 deep : source_color;
 uniform vec3 far_colour : source_color;
 uniform vec3 veil_color : source_color;
 uniform float veil = 0.0;
+uniform float melt = 0.0;
+uniform vec3 melt_color : source_color;
 uniform vec2 travel;
 uniform float sun_u;
 uniform float sun_angle;
@@ -93,7 +99,7 @@ void fragment() {
 	// Long soft streaks of light on the swell.
 	c = mix(c, far_colour, smoothstep(0.18, 0.55, rip) * 0.16 * (0.3 + graze));
 	c = mix(c, far_colour, smoothstep(200.0, 600.0, dist) * 0.85);
-	ALBEDO = mix(c, veil_color, veil * 0.7);
+	ALBEDO = mix(mix(c, veil_color, veil * 0.7), melt_color, melt);
 }
 "
 
@@ -103,12 +109,13 @@ render_mode unshaded, fog_disabled, cull_disabled, depth_draw_never;
 uniform sampler2D noise : filter_linear_mipmap, repeat_enable;
 uniform vec3 colour : source_color;
 uniform float amount = 0.5;
+uniform float melt = 0.0;
 void fragment() {
 	float n = texture(noise, UV + vec2(TIME * 0.0015, 0.0)).r;
 	float m = texture(noise, UV * vec2(2.3, 1.0) - vec2(TIME * 0.0022, 0.3)).g;
 	float band = sin(clamp(UV.y, 0.0, 1.0) * PI);
 	ALBEDO = colour;
-	ALPHA = amount * COLOR.r * band * band * smoothstep(0.25, 0.85, n * 0.6 + m * 0.6);
+	ALPHA = amount * (1.0 - melt) * COLOR.r * band * band * smoothstep(0.25, 0.85, n * 0.6 + m * 0.6);
 }
 "
 
@@ -120,6 +127,8 @@ var _textures := {}
 var _travel := Vector2.ZERO
 var _look := {}
 var _ravens: Node3D ## circling over the road (Fauna.flock)
+var _melt := 0.0 ## see set_melt
+var _melt_colour := Color.BLACK
 
 
 func build(_seed_value: int) -> void:
@@ -178,6 +187,22 @@ func set_look(look: Dictionary) -> void:
 	_water.set_shader_parameter("veil_color", look.fog)
 	_mist.set_shader_parameter("colour", look.mist)
 	_mist.set_shader_parameter("amount", look.mist_amount)
+
+
+## Into a 2D section and back: the sky, the painted horizon and the water
+## melt into one flat colour (the section's sky) by `amount`, 0 to 1, and
+## the mist thins away. At 1 none of it is drawn. The sky's own colours are
+## kept in step by the game (main.gd).
+func set_melt(amount: float, colour: Color) -> void:
+	visible = amount < 1.0
+	if amount == _melt and colour == _melt_colour:
+		return
+	_melt = amount
+	_melt_colour = colour
+	for m: ShaderMaterial in [_sky, _backdrop, _water, _mist]:
+		m.set_shader_parameter("melt", amount)
+	for m: ShaderMaterial in [_sky, _backdrop, _water]:
+		m.set_shader_parameter("melt_color", colour)
 
 
 ## Keeps the scenery around the player, the water `drop` metres below.

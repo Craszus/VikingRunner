@@ -51,14 +51,30 @@ JOBS = {
         "with furs, round shields and axes hanging on the wall, a closed door, small torches, roof beams "
         "above. Dim warm brown light, soft, low contrast, slightly hazy with smoke. " + STYLE),
     "bg_fjord": (KLIPPE, "2048x768",
-        "Remove the viking, the game interface, and all the cliffs, houses, platforms, bridges and trees in "
-        "front. Paint only the far background, wide: a calm misty fjord between steep blue-grey mountains "
-        "with snowy peaks, layers of fog, a pale morning sky with soft clouds, a few tiny longships on the "
-        "water far away. Very low contrast, hazy, cool blue-grey. " + STYLE),
+        "Remove the viking, the game interface, and all the near cliffs, houses, platforms, bridges, rune "
+        "stones and roots in front. Paint only the far background of this picture, wide: a long misty fjord "
+        "winding between steep cliffs that stand behind each other in layers on both sides, each layer "
+        "paler and bluer, tall thin waterfalls falling from the cliffs, dark pine forest on the ledges, a few "
+        "tiny turf-roof houses on a far cliff top, three tiny longships on the calm water, bands of white "
+        "mist between the layers, and a warm glowing morning sky with soft golden clouds behind the far "
+        "mountains. Soft, hazy, low contrast, ink outlines. " + STYLE, 2),
     "bg_sea": (SKIP, "2048x768",
-        "Remove the ship, the viking, the ropes, the barrels and everything in front. Paint only the "
-        "background, wide: a grey-green fjord with small waves in the lower third, steep misty mountains and "
-        "cliffs with pines on both sides, layers of fog, pale grey sky. Low contrast, hazy. " + STYLE),
+        "Remove the ship, the viking, the ropes, the sail, the barrels and everything in front. Paint only "
+        "the background, wide: a grey-green fjord with painted waves and white foam in the lower third, "
+        "steep misty mountains and cliffs with pine forest standing behind each other in layers on both "
+        "sides, bands of fog between them, a pale grey sky. Low contrast, hazy, ink outlines. " + STYLE, 2),
+    "cut_cliff_fall": (KLIPPE, "768x1024",
+        "One tall steep grey rock cliff standing alone, wide at its flat bottom: a thin white waterfall "
+        "falls down its face, dark green pine trees and a small turf-roof house stand on its grassy top, "
+        "moss on its ledges. " + CUT + STYLE),
+    "cut_pines": (KLIPPE, "1536x1024",
+        "Three different tall dark green pine trees side by side with wide gaps between them, like the "
+        "pine trees in the reference: layered drooping branches, dark trunks, ink outlines, warm light on "
+        "their left sides. " + CUT + STYLE),
+    "cut_longship": (SKIP, "1024x768",
+        "One small viking longship seen exactly from the side, sailing: a dragon head at the bow on the "
+        "left, a square striped red and white sail on one mast, round shields along its side, the hull cut "
+        "flat at the waterline. " + CUT + STYLE),
     # --- Surfaces that repeat --------------------------------------------------
     "tex_stone": (GRAV, "1024x1024",
         "An old wall of rough stone blocks of mixed sizes with dark ink outlines between the stones, "
@@ -212,6 +228,144 @@ JOBS = {
         "Change this into three thick hemp ropes running diagonally from the top left corner to the bottom "
         "right corner of the picture, with one wooden pulley block on them. Same painted style, same plain "
         "magenta background."),
+    # --- Round 2: big paintings the levels' ground is cut from (tools/make_pf_levels.py) ---
+    "mat_cliff_a": (KLIPPE, "2048x1024",
+        "Remove the viking, the houses, the sky, the fjord, the bridges, the game interface and everything "
+        "else. Paint only one huge wall of cliff rock that fills the whole picture from edge to edge, seen "
+        "flat from the front like a cross-section: big and small cracked slabs and blocks of warm grey-brown "
+        "rock like the cliffs in the reference, ledges, long vertical cracks, a few patches of green moss, a "
+        "few thick brown tree roots crawling down over the rock, tiny ferns in cracks. Evenly lit, no sky, no "
+        "grass on top, no ground, no horizon, no text. " + STYLE),
+    "mat_cliff_c": (KLIPPE, "2048x1024",
+        "Remove the viking, the houses, the sky, the fjord, the bridges, the game interface and everything "
+        "else. Paint only one huge wall of cliff rock that fills the whole picture from edge to edge, seen "
+        "flat from the front like a cross-section: big and small cracked slabs and blocks of warm grey-brown "
+        "rock like the cliffs in the reference, ledges, long vertical cracks, a few patches of green moss, a "
+        "few thick brown tree roots crawling down over the rock, tiny ferns in cracks. Evenly lit, no sky, no "
+        "grass on top, no ground, no horizon, no text. " + STYLE),
+    "mat_cliff_d": (KLIPPE, "2048x1024",
+        "Remove the viking, the houses, the sky, the fjord, the bridges, the game interface and everything "
+        "else. Paint only one huge wall of cliff rock that fills the whole picture from edge to edge, seen "
+        "flat from the front like a cross-section: big and small cracked slabs and blocks of warm grey-brown "
+        "rock like the cliffs in the reference, ledges, long vertical cracks, a few patches of green moss, a "
+        "few thick brown tree roots crawling down over the rock, tiny ferns in cracks. Evenly lit, no sky, no "
+        "grass on top, no ground, no horizon, no text. " + STYLE),
+    "mat_cliff_b": (KLIPPE, "2048x1024",
+        "Remove the viking, the houses, the sky, the fjord, the bridges, the game interface and everything "
+        "else. Paint only one huge wall of cliff rock that fills the whole picture from edge to edge, seen "
+        "flat from the front like a cross-section: layered cracked slabs of warm grey-brown rock like the "
+        "cliffs in the reference, some rounded boulders set in dark earth, long cracks, patches of green moss "
+        "and lichen, thin roots hanging down. Evenly lit, no sky, no grass on top, no ground, no horizon, no "
+        "text. " + STYLE, 7),
+    "edge_turf_a": (KLIPPE, "1536x512",
+        "One long straight horizontal strip of thick grassy turf seen exactly from the side, running from the "
+        "left edge to the right edge of the picture, like the grass on the cliff ledges in the reference: lush "
+        "green and yellow-green grass tufts on top catching warm light, a layer of dark brown earth under it, "
+        "and long grass, moss and thin roots hanging down below it in ragged clumps of different lengths. "
+        "Nothing else. On a perfectly flat plain magenta background (#FF00FF), no text. " + STYLE),
+    "edge_turf_b": (KLIPPE, "1536x512",
+        "One long straight horizontal strip of mossy grassy turf seen exactly from the side, running from the "
+        "left edge to the right edge of the picture: short thick grass and moss on top with a few tiny yellow "
+        "flowers, brown earth and small stones under it, a few long roots and trailing moss hanging down "
+        "below. Nothing else. On a perfectly flat plain magenta background (#FF00FF), no text. " + STYLE, 5),
+    "mat_stone_a": (GRAV, "2048x1024",
+        "Remove the viking, the skeleton, the runes in the air, the bridges, the torches, the game interface "
+        "and everything else. Paint only one huge old wall of rough stone blocks that fills the whole picture "
+        "from edge to edge, seen flat from the front: blue-grey stones of very mixed sizes like the walls in "
+        "the reference, some huge slabs, dark gaps with ink outlines, green moss in the joints, a few stones "
+        "carved with viking knotwork, cracks, thin roots hanging down. Evenly lit, cold dim light, no torch "
+        "light, no floor, no ceiling, no text. " + STYLE),
+    "mat_stone_b": (KAMMER, "2048x1024",
+        "Remove the viking, the bridges, the torches, the fires, the statues, the game interface and "
+        "everything else. Paint only one huge wall of an old stone burial chamber that fills the whole "
+        "picture from edge to edge, seen flat from the front: big weathered grey stone blocks and natural "
+        "rock, moss and lichen, deep cracks, a few stones carved with rune bands and knotwork, thick roots "
+        "crawling over the stones. Evenly lit, cold dim light, no fire light, no floor, no ceiling, no text. "
+        + STYLE),
+    "edge_slab_a": (KAMMER, "1536x512",
+        "One long straight horizontal ledge of worn stone slabs seen exactly from the side, running from the "
+        "left edge to the right edge of the picture, like the stone platforms in the reference: flat grey "
+        "slabs on top with thick green moss growing over them and hanging down in clumps, and below them a "
+        "band of stone carved with a row of runes and knotwork. Nothing else. On a perfectly flat plain "
+        "magenta background (#FF00FF), no text. " + STYLE),
+    "edge_slab_b": (GRAV, "1536x512",
+        "One long straight horizontal ledge of old mossy stone and rotten wooden planks seen exactly from the "
+        "side, running from the left edge to the right edge of the picture: plank ends and flat stones on "
+        "top, thick green moss over them hanging down in clumps, a few thin roots hanging below. Nothing "
+        "else. On a perfectly flat plain magenta background (#FF00FF), no text. " + STYLE),
+    "mat_house_a": (KLIPPE, "1536x768",
+        "Remove everything. Paint only the long front wall of one viking log house seen straight from the "
+        "front, filling the whole picture from edge to edge like a texture: thick horizontal brown logs, a "
+        "low wooden plank door with iron hinges in the middle, one small window with wooden shutters, a thick "
+        "upright post at the left edge and at the right edge, a footing of grey stones along the bottom. A "
+        "round painted shield hangs on the wall. No roof, no sky, no ground, no people, no text. " + STYLE),
+    "mat_house_b": (KLIPPE, "1536x768",
+        "Remove everything. Paint only the long front wall of one viking log house seen straight from the "
+        "front, filling the whole picture from edge to edge like a texture: thick horizontal brown logs, two "
+        "small windows with wooden shutters, a thick upright post at the left edge and at the right edge, a "
+        "footing of grey stones along the bottom. A barrel and a stack of firewood stand against the wall, "
+        "an axe hangs on it. No door, no roof, no sky, no ground, no people, no text. " + STYLE, 4),
+    "mat_house_c": (KLIPPE, "1536x768",
+        "Remove everything. Paint only the long front wall of one viking house of upright wooden planks seen "
+        "straight from the front, filling the whole picture from edge to edge like a texture: wide vertical "
+        "brown planks, a carved wooden door with a dragon carving above it in the middle, a thick upright "
+        "post at the left edge and at the right edge, a footing of grey stones along the bottom. A coil of "
+        "rope and a fishing net hang on the wall. No roof, no sky, no ground, no people, no text. " + STYLE, 9),
+    "edge_roof_a": (KLIPPE, "1536x512",
+        "One long straight horizontal strip of the eaves of a thick turf roof seen exactly from the side, "
+        "running from the left edge to the right edge of the picture, like the grass roofs in the reference: "
+        "lush green grass on top catching warm light, thick dark earth under it, held by a long wooden board "
+        "along the bottom with the round ends of roof poles under it, grass hanging down over the board. "
+        "Nothing else. On a perfectly flat plain magenta background (#FF00FF), no text. " + STYLE),
+    "mat_hull": (SKIP, "2048x1024",
+        "Remove everything. Paint only the wooden side of a viking longship filling the whole picture from "
+        "edge to edge like a texture, seen flat from the side: long horizontal overlapping dark brown planks "
+        "running straight from the left edge to the right edge, a row of iron rivets along each plank, wood "
+        "grain, wear, a little green algae low down. Evenly lit, no shields, no water, no sky, no text. "
+        + STYLE),
+    "edge_gunwale": (SKIP, "1536x512",
+        "One long straight horizontal top rail of a viking ship's side seen exactly from the side, running "
+        "from the left edge to the right edge of the picture: a thick rounded wooden rail on top, one plank "
+        "under it with a row of iron rivets and three small oar holes, a rope tied along it in loops. "
+        "Nothing else. On a perfectly flat plain magenta background (#FF00FF), no text. " + STYLE),
+    # --- Round 2: more things cut out ----------------------------------------------
+    "cut_ropefence": (KLIPPE, "1024x768",
+        "One rope railing seen exactly from the side, like the rope railings in the reference: three short "
+        "rough wooden posts standing in a row, joined by one thick hemp rope that sags between them and is "
+        "tied round each post. " + CUT + STYLE),
+    "cut_gable": (KLIPPE, "768x768",
+        "Only the top of the gable of a viking house, seen from the front: two crossed wooden gable boards "
+        "forming an X, each ending in a carved dragon head, dark brown wood. Nothing else, no roof, no "
+        "wall. " + CUT + STYLE),
+    "cut_boulders": (KLIPPE, "1024x768",
+        "A low pile of three mossy grey boulders with a tuft of grass and a small fern between them, flat "
+        "at the bottom. " + CUT + STYLE),
+    "cut_roots": ("pf:cut_roots_hang", "1024x1024",
+        "Change this into the big gnarled root of an old tree lying on the ground: thick twisting brown "
+        "roots with moss spreading sideways from the bottom left corner of the picture across the bottom, "
+        "low and wide, like a tangle. Same painted style with dark ink outlines, same plain magenta "
+        "background."),
+    "cut_roots_hang": (KAMMER, "1024x1024",
+        "A curtain of old tree roots hanging straight down from the top edge of the picture, like the roots "
+        "hanging from the ceiling in the reference: several thick and thin twisting brown roots of "
+        "different lengths, a little moss. " + CUT + STYLE),
+    "cut_rubble": (KAMMER, "1024x768",
+        "A low heap of fallen grey stone blocks, a broken carved rune stone, two skulls and a rusty helmet, "
+        "flat at the bottom. " + CUT + STYLE),
+    "cut_stern": (SKIP, "768x1024",
+        "The carved stern post of a viking ship: a tall curved wooden stem that ends in a spiral curl at "
+        "the top, carved with knotwork, curving up from the bottom right. No dragon head. " + CUT + STYLE),
+    "cut_mast": ("pf:cut_longship", "1024x1024",
+        "Remove the hull, the shields, the dragon head, the people and the barrels. Keep only the mast, "
+        "much bigger, filling the picture from top to bottom: one thick wooden mast, the yard across it "
+        "near the top with the big pale sail rolled up and tied along it in heavy hanging folds, and the "
+        "many ropes running from the mast top down to both sides. Same painted style, same plain magenta "
+        "background."),
+    "cut_wave": ("pf:edge_turf_a", "1536x512",
+        "Change this strip into a strip of sea waves seen exactly from the side, running from the left "
+        "edge to the right edge of the picture: a row of rolling grey-green wave crests with white foam "
+        "curling on top, dark green water under them, cut flat along the bottom. No ship, no grass. Same "
+        "painted style with dark ink outlines, same plain magenta background."),
     # --- Lights: on black, drawn added onto the picture ---------------------------
     "glow_flame": (GRAV, "512x768",
         "One bright torch flame, orange with a yellow-white core, pointed tongues, painted. " + GLOW + STYLE),

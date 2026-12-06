@@ -11,7 +11,7 @@ class_name Envs
 ## Only looks: the track's own generator never asks what the environment is.
 
 ## How far each texture layer is in GroundArt's array.
-const LAYERS := ["gravel", "mud", "flag", "grass", "floor", "rock", "earth", "trail", "trailfloor"]
+const LAYERS := ["gravel", "mud", "flag", "grass", "floor", "rock", "earth", "trail", "trailfloor", "soil"]
 
 const FJORD_LOOK := {
 	"sky_top": Color(0.60, 0.72, 0.84), "sky_horizon": Color(0.86, 0.90, 0.93),

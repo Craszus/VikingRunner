@@ -1,11 +1,111 @@
 class_name EnemyArt
-## The 2D sections' enemies, built from simple 3D shapes with dark outlines
-## and seen from the side (references in docs/references/enemy_*.jpg). Each
-## faces +x with its feet at the origin; the game flips it with scale.x.
-## Leg pivots are named LegA and LegB, a weapon arm Arm.
+## The 2D sections' enemies, seen from the side (references in
+## docs/references/enemy_*.jpg). Each is a rigged, textured model
+## (models/characters/enemy_<kind>.glb, made by tools/blender/enemy_build.py
+## and enemy_wolf.py) with the toon look and outline of the other characters;
+## if a model is missing, the old figure of simple shapes is built instead.
+## Either way it faces +x with its feet at the origin and the game flips it
+## with scale.x. PlatformEnemy plays the animations (models) or turns the
+## nodes LegA, LegB and Arm (simple shapes).
+
+## Degrees a model is turned from pure profile towards the camera, so that the
+## face and the shield show (as in the concept art).
+const TURN := {"vette": 32.0, "viking": 30.0, "draug": 30.0, "volve": 38.0, "wolf": 16.0}
+## Outline width in metres, by kind (thinner on the small ones).
+const OUTLINE_WIDTH := {"vette": 0.011, "viking": 0.016, "draug": 0.016, "volve": 0.015, "wolf": 0.013}
+## Animations that repeat (tools/blender/enemy_anim.py LOOPS).
+const LOOPS: Array[String] = ["idle", "walk", "run", "stalk", "wait", "flee"]
+const TEAL := Color(0.3, 0.95, 0.85)
+## What a dissolving figure burns away in, by kind (the glowing rim of the holes).
+const BURN := {"vette": Color(1.0, 0.8, 0.4), "viking": Color(1.0, 0.6, 0.25), "draug": Color(0.55, 1.0, 0.75),
+	"volve": Color(0.3, 0.95, 0.85), "wolf": Color(0.8, 0.82, 0.9)}
+
+## The enemies' shading (after Props.HERO_SHADER): one soft toon step, a
+## little light of their own so the painted colours hold in the shade, and a
+## rim where the light catches their edges. Per figure (instance uniforms, so
+## all of a kind still share one material): `flash` tints it (colour, amount: a
+## hit, a warning before an attack) and `dissolve` eats it away in dithered
+## holes with a glowing rim (death).
+const SHADER := """
+shader_type spatial;
+uniform sampler2D albedo_tex : source_color, filter_linear_mipmap_anisotropic;
+uniform float fill = 0.3;
+uniform float rim = 0.5;
+uniform float lift = 1.3;
+uniform vec3 burn : source_color = vec3(1.0, 0.7, 0.3);
+instance uniform vec3 flash_color = vec3(1.0);
+instance uniform float flash = 0.0;
+instance uniform float dissolve = 0.0;
+
+float grain(vec2 uv) {
+	vec2 cell = floor(uv * 150.0);
+	return fract(sin(dot(cell, vec2(12.9898, 78.233))) * 43758.5453) * 0.55
+		+ 0.45 * (0.5 + 0.5 * sin(uv.x * 41.0 + sin(uv.y * 29.0) * 2.0));
+}
+
+void fragment() {
+	vec3 c = texture(albedo_tex, UV).rgb * lift;
+	float edge = 0.0;
+	if (dissolve > 0.0) {
+		float n = grain(UV);
+		if (n < dissolve) {
+			discard;
+		}
+		edge = 1.0 - smoothstep(dissolve, dissolve + 0.14, n);
+	}
+	c = mix(c, flash_color, flash);
+	ALBEDO = c;
+	ROUGHNESS = 1.0;
+	SPECULAR = 0.0;
+	EMISSION = c * fill + flash_color * flash * 0.4 + burn * edge * 2.5;
+}
+
+void light() {
+	float ndl = dot(NORMAL, LIGHT);
+	float lit = smoothstep(-0.12, 0.3, ndl);
+	float edge = pow(1.0 - clamp(dot(NORMAL, VIEW), 0.0, 1.0), 3.0) * smoothstep(-0.5, 0.2, ndl);
+	DIFFUSE_LIGHT += (lit + edge * rim) * ATTENUATION * LIGHT_COLOR / PI;
+}
+"""
+
+## The outline: the mesh grown along its normals, inside out, in dark brown,
+## as on the other characters; it dissolves with the figure.
+const OUTLINE_SHADER := """
+shader_type spatial;
+render_mode unshaded, cull_front;
+uniform float width = 0.014;
+uniform vec3 ink : source_color = vec3(0.1, 0.06, 0.04);
+instance uniform vec3 flash_color = vec3(1.0);
+instance uniform float flash = 0.0;
+instance uniform float dissolve = 0.0;
+
+void vertex() {
+	VERTEX += NORMAL * width;
+}
+
+void fragment() {
+	if (dissolve > 0.0) {
+		vec2 cell = floor(UV * 150.0);
+		float n = fract(sin(dot(cell, vec2(12.9898, 78.233))) * 43758.5453) * 0.55
+			+ 0.45 * (0.5 + 0.5 * sin(UV.x * 41.0 + sin(UV.y * 29.0) * 2.0));
+		if (n < dissolve + 0.1) {
+			discard;
+		}
+	}
+	ALBEDO = mix(ink, flash_color, flash * 0.6);
+}
+"""
+
+static var _shader: Shader
+static var _outline_shader: Shader
+static var _materials := {} ## kind -> ShaderMaterial, shared by all of that kind
 
 
+## The enemy of this kind: wolf, vette, viking, draug or volve.
 static func build(kind: String) -> Node3D:
+	var model := _model(kind)
+	if model != null:
+		return model
 	match kind:
 		"vette":
 			return _vette()
@@ -16,6 +116,91 @@ static func build(kind: String) -> Node3D:
 		"volve":
 			return _volve()
 	return _wolf()
+
+
+## The rigged model of this kind, dressed and turned to face +x, or null if
+## there is none. Its AnimationPlayer is found by PlatformEnemy.
+static func _model(kind: String) -> Node3D:
+	var path := "res://models/characters/enemy_%s.glb" % kind
+	if not ResourceLoader.exists(path):
+		return null
+	var scene := load(path) as PackedScene
+	if scene == null:
+		return null
+	var model: Node3D = scene.instantiate()
+	model.name = "Model"
+	# The models face +z; a little short of a quarter turn leaves them turned
+	# slightly towards the camera.
+	model.rotation.y = PI / 2.0 - deg_to_rad(TURN.get(kind, 20.0))
+	for node: MeshInstance3D in model.find_children("*", "MeshInstance3D", true, false):
+		for i in node.mesh.get_surface_count():
+			var source := node.mesh.surface_get_material(i) as BaseMaterial3D
+			if source != null:
+				node.set_surface_override_material(i, _material(kind, source.albedo_texture))
+		# Poses reach well outside the rest pose's bounds (a raised axe, a fall).
+		node.extra_cull_margin = 2.5
+		# Like everything else in the 2D sections: a blob shadow, no shadow pass.
+		node.cast_shadow = GeometryInstance3D.SHADOW_CASTING_SETTING_OFF
+	for anim: AnimationPlayer in model.find_children("*", "AnimationPlayer", true, false):
+		for loop in LOOPS:
+			if anim.has_animation(loop):
+				anim.get_animation(loop).loop_mode = Animation.LOOP_LINEAR
+	var root := Node3D.new()
+	root.add_child(model)
+	if kind == "volve":
+		_crystal(model)
+	return root
+
+
+## How far the model of this kind is turned from profile towards the camera (radians).
+static func turn(kind: String) -> float:
+	return deg_to_rad(TURN.get(kind, 20.0))
+
+
+## The material of a kind (the model's texture, toon shading, and the outline
+## as a second pass).
+static func _material(kind: String, texture: Texture2D) -> ShaderMaterial:
+	if not _materials.has(kind):
+		if _shader == null:
+			_shader = Shader.new()
+			_shader.code = SHADER
+			_outline_shader = Shader.new()
+			_outline_shader.code = OUTLINE_SHADER
+		var m := ShaderMaterial.new()
+		m.shader = _shader
+		m.set_shader_parameter("albedo_tex", texture)
+		m.set_shader_parameter("burn", BURN.get(kind, Color(1.0, 0.7, 0.3)))
+		var outline := ShaderMaterial.new()
+		outline.shader = _outline_shader
+		outline.set_shader_parameter("width", OUTLINE_WIDTH.get(kind, 0.014))
+		outline.set_shader_parameter("ink", Props.OUTLINE)
+		m.next_pass = outline
+		_materials[kind] = m
+	return _materials[kind]
+
+
+## The glow on the volve's staff: a node named Crystal riding the staff's
+## crystal bone, with a glowing shell and a small light. PlatformEnemy swells
+## it as she casts.
+static func _crystal(model: Node3D) -> void:
+	var skeleton := model.find_children("*", "Skeleton3D", true, false).front() as Skeleton3D
+	if skeleton == null or skeleton.find_bone("crystal") < 0:
+		return
+	var hold := BoneAttachment3D.new()
+	hold.bone_name = "crystal"
+	skeleton.add_child(hold)
+	var crystal := Node3D.new()
+	crystal.name = "Crystal"
+	hold.add_child(crystal)
+	var shell := _sphere(0.085, TEAL, Vector3.ZERO, 0.0)
+	shell.scale = Vector3(0.85, 1.3, 0.85)
+	shell.material_override = Shapes.glow(TEAL, 0.3)
+	crystal.add_child(shell)
+	var light := OmniLight3D.new()
+	light.light_color = TEAL
+	light.light_energy = 0.8
+	light.omni_range = 2.5
+	crystal.add_child(light)
 
 
 static func _mesh(mesh: Mesh, color: Color, at: Vector3, rot := Vector3.ZERO, line := 1.12) -> MeshInstance3D:

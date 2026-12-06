@@ -19,7 +19,7 @@ func _run() -> void:
 	for i in 60 * 60 * 10:
 		game.step(DT)
 		# 2D sections: a look round, then straight to the way out.
-		if game._room != null and game._room_phase == "play" and game._room_t > 1.0:
+		if game._room != null and game._room_phase == "play" and game._room_t > 2.0:
 			game._room.pos = Vector2(game._room.exit_cell.x + 0.5, game._room.exit_cell.y)
 		worst_pos = maxf(worst_pos, game.player.position.length())
 		for chunk: Chunk in game.track.chunks:
@@ -557,8 +557,74 @@ func _test_director() -> void:
 		"difficulty climbs with the speed (2 at 1 min, 3 at 3 min, 5 at 6 min)")
 
 
-## The gate stands on its own road off an outer lane. Taking that road: dark
-## room, then on in the middle lane at 60% speed. Staying on: nothing happens.
+## What a tick may change in the picture while the runner turns into a 2D
+## section and back: the camera's place as seen from the player (m), its
+## direction (degrees), the opening of its view (share), where the player is
+## in the picture (m, in the camera's own space) and how he is turned (degrees).
+const CAM_STEP := 0.6
+const CAM_TURN := 4.0
+const VIEW_STEP := 0.05
+const PLAYER_STEP := 0.7
+const PLAYER_TURN := 16.0
+
+
+## Where the player's feet are in the world, whoever moves him.
+func _feet(game: Node) -> Vector3:
+	var room: PlatformSection = game._room
+	if room != null and room.driving:
+		return room.global_transform * Vector3(room.pos.x, room.pos.y, 0.0)
+	return game.player.global_transform * Vector3(game.player.lateral, game.player.height, 0.0)
+
+
+## The picture now, for _steps(): the camera from the player's feet, its
+## turn and view, the feet in the camera's space, and the model's turn.
+func _picture(game: Node) -> Dictionary:
+	var cam: Transform3D = game.camera.global_transform
+	var feet := _feet(game)
+	var model: Node3D = game.player._model if game.player._model != null else game.player
+	return {"from": cam.origin - feet, "turn": cam.basis.get_rotation_quaternion(), "size": game.camera.size,
+		"seen": cam.affine_inverse() * feet, "facing": model.global_transform.basis.get_rotation_quaternion()}
+
+
+## The largest steps between two pictures, added to `worst` (see the limits above).
+func _steps(worst: Dictionary, a: Dictionary, b: Dictionary) -> void:
+	worst["cam"] = maxf(worst.get("cam", 0.0), (b.from as Vector3).distance_to(a.from))
+	worst["turn"] = maxf(worst.get("turn", 0.0), rad_to_deg((b.turn as Quaternion).angle_to(a.turn)))
+	worst["view"] = maxf(worst.get("view", 0.0), absf(b.size - a.size) / a.size)
+	worst["player"] = maxf(worst.get("player", 0.0), (b.seen as Vector3).distance_to(a.seen))
+	worst["facing"] = maxf(worst.get("facing", 0.0), rad_to_deg((b.facing as Quaternion).angle_to(a.facing)))
+
+
+func _smooth(worst: Dictionary) -> bool:
+	return worst.cam < CAM_STEP and worst.turn < CAM_TURN and worst.view < VIEW_STEP \
+			and worst.player < PLAYER_STEP and worst.facing < PLAYER_TURN
+
+
+func _steps_text(worst: Dictionary) -> String:
+	return "camera %.2f m, %.1f deg, view %.3f; player %.2f m, %.1f deg a tick" % [
+		worst.cam, worst.turn, worst.view, worst.player, worst.facing]
+
+
+## True if anything of the HUD lies over the whole picture: there is no
+## fade to black (or to anything) between the runner and a 2D section.
+func _covered(node: Node, screen: Vector2) -> bool:
+	if node is CanvasItem and not (node as CanvasItem).visible:
+		return false
+	if node is ColorRect or node is TextureRect or node is Panel:
+		var c := node as Control
+		if c.size.x >= screen.x * 0.9 and c.size.y >= screen.y * 0.9 and c.modulate.a * c.self_modulate.a > 0.0 \
+				and (not node is ColorRect or (node as ColorRect).color.a > 0.0):
+			return true
+	for child in node.get_children():
+		if _covered(child, screen):
+			return true
+	return false
+
+
+## The gate stands on its own road off an outer lane. Taking that road: the
+## road turns into the 2D section with no cut and nothing over the picture,
+## and back again; then on in the middle lane at 60% speed. Staying on:
+## nothing happens.
 func _test_gate(enter: bool) -> void:
 	var game: Node = _new_game("straight")
 	game.run.invincible = true
@@ -589,48 +655,93 @@ func _test_gate(enter: bool) -> void:
 			if on_road or (o.s > gate.s - 2.0 and o.s < gate.s + game.tuning.gate_clear * game.run.speed() - 0.1):
 				cleared = false
 	_check(cleared, "no obstacles on the gate road, or where you come back")
-	var was_dark := false
+	var was_in := false
 	var visible_all_along := true
 	var room_time := 0.0
 	var side_view := false
 	var track_hidden := true
 	var track_s := -1.0
 	var level := -1
-	while not gate.used or game.in_room():
-		if not game.in_room() and game.player.lane != lane and not game.player.is_changing_lane():
+	var covered := false
+	var built_ahead := false
+	var phases: Array[String] = []
+	var way_in := {} ## the largest steps from before the gate until the level is all there
+	var way_out := {} ## and from the way out until the road is back
+	var before := {}
+	var jumped := false ## the test moved the player itself this tick
+	var back_on_road := INF
+	var screen := root.get_visible_rect().size
+	var after := 0
+	while not gate.used or game.in_room() or after < 30:
+		if not game.in_room() and not gate.used and game.player.lane != lane and not game.player.is_changing_lane():
 			game.player.try_action("left" if lane < game.player.lane else "right")
+		if gate.s - game.run.distance < 20.0 and not gate.used:
+			built_ahead = built_ahead or (game._room_next != null and game._room_next.is_built())
+		var phase_before: String = game._room_phase
 		game.step(DT)
 		visible_all_along = visible_all_along and (gate.used or gate.node.visible)
-		was_dark = was_dark or game.in_room()
+		was_in = was_in or game.in_room()
+		covered = covered or _covered(game.hud, screen)
+		if phases.is_empty() or phases[-1] != game._room_phase:
+			phases.append(game._room_phase)
+		if gate.used and not game.in_room():
+			after += 1
+		var now := _picture(game)
+		if not before.is_empty() and not jumped and gate.s - game.run.distance < 20.0:
+			if game._room_phase == "leave" or phase_before == "leave" or (gate.used and not game.in_room()):
+				_steps(way_out, before, now)
+			elif room_time <= 2.0:
+				_steps(way_in, before, now)
+		before = now
+		jumped = false
+		if game._room_phase == "leave" and phase_before == "play":
+			# Moved to the road: the middle lane, where the run is.
+			back_on_road = _feet(game).distance_to(game.track.frame_at(game.run.distance).origin)
 		if game._room != null:
-			room_time += DT
 			level = game._room_level
+		if game._room_phase == "play":
+			room_time += DT
 			if track_s < 0.0:
 				track_s = game.run.distance
-			track_hidden = track_hidden and not game.track.visible and game.run.distance == track_s
-			# Looking straight at the level from the side.
-			var look: Vector3 = -game.camera.global_transform.basis.z
-			side_view = side_view or look.dot(-game._room.global_transform.basis.z) > 0.999
-			# After a look round, straight to the way out.
-			if room_time > 3.0 and game._room_phase == "play":
-				var out: Vector2i = game._room.exit_cell
-				game._room.pos = Vector2(out.x + 0.5, out.y)
+			if game._room_side >= 1.0:
+				track_hidden = track_hidden and not game.track.visible and game.run.distance == track_s
+				# Looking straight at the level from the side.
+				var look: Vector3 = -game.camera.global_transform.basis.z
+				side_view = side_view or look.dot(-game._room.global_transform.basis.z) > 0.999
+			# After a look round, to just before the way out, and out through it.
+			var out: Vector2i = game._room.exit_cell
+			if room_time > 3.0 and game._room.pos.x < out.x - 2.5:
+				game._room.pos = Vector2(out.x - 2.0, out.y)
+				game._room.vel = Vector2.ZERO
+				game._room_focus = game._focus_in_level(game._room.focus(), 0.0)
+				jumped = true
+			elif room_time > 3.5:
+				game._room.vel.x = game.tuning.pf_run_speed
+				game._room.facing = 1
 	_check(visible_all_along, "the gate is in sight all along its road")
 	if enter:
 		var slow: float = game.run.speed() / game.run.base_speed()
-		_check(was_dark and game.run.gates_entered == 1 and absf(slow - 0.6) < 0.05,
-			"through the gate: 2D room, then %.0f%% speed" % (slow * 100.0))
-		_check(game.player.lane == 0 and absf(game.player.lateral) < 0.01,
-			"back from the room in the middle lane (lane %d)" % game.player.lane)
+		_check(was_in and game.run.gates_entered == 1, "through the gate: the 2D section, and out again")
+		_check(phases == ["", "enter", "play", "leave", ""], "the gate, the level, the way out, the road (%s)" % [phases])
+		_check(built_ahead, "the section is built before the gate is reached")
+		_check(not covered, "nothing covers the picture on the way in or out")
+		_check(_smooth(way_in), "in: one motion (%s)" % _steps_text(way_in))
+		_check(_smooth(way_out), "out: one motion (%s)" % _steps_text(way_out))
+		_check(back_on_road < 0.01 and game.player.lane == 0 and absf(game.player.lateral) < 0.01
+			and _feet(game).distance_to(game.track.frame_at(game.run.distance).origin) < 0.01,
+			"the way out lands on the road, in the middle lane (lane %d, %.2f m off)" % [game.player.lane, back_on_road])
 		_check(level == gate.level and game.run.extra_distance >= game.tuning.pf_exit_distance,
 			"the gate leads to its level (%s)" % Levels.at(level).name)
-		_check(side_view and track_hidden and game.track.visible and not game.pad.visible,
+		_check(side_view and track_hidden and game.track.visible and not game.pad.visible and game._room == null,
 			"the camera swings round to the side in the 2D section; the track waits, hidden")
-		for i in int(60 * 3.1):
+		# 60% as the road is back (half a second ago), then up to full over 3 s.
+		_check(absf(slow - (0.6 + 0.4 * 0.5 / 3.0)) < 0.05, "back on the road at 60%% speed (%.0f%% half a second on)" % (slow * 100.0))
+		for i in int(60 * 2.6):
 			game.step(DT)
 		_check(is_equal_approx(game.run.speed(), game.run.base_speed()), "back to full speed after 3 s")
 	else:
-		_check(not was_dark and game.run.gates_entered == 0, "the other lane skips the gate")
+		_check(not was_in and game.run.gates_entered == 0, "the other lane skips the gate")
+		_check(game._room_next == null and game._room == null, "the section built for the gate is let go")
 	game.free()
 
 
@@ -703,7 +814,7 @@ func _test_platformer() -> void:
 	pf._hurt = 0.0
 	pf._stun = 0.0
 	pf.step(DT, {"action_pressed": true})
-	for i in 8:
+	for i in 16: # the hit that cost the heart froze the game a few frames first (hit-stop)
 		pf.step(DT, {})
 	_check(not e.alive, "the axe beats an enemy in front")
 	pf.queue_free()
@@ -778,6 +889,7 @@ func _test_platformer() -> void:
 	pf.queue_free()
 
 	_test_enemies(make, tu)
+	_test_combat(make, tu)
 
 	for data: Dictionary in Levels.ALL:
 		var level := PlatformLevel.parse(data)
@@ -787,32 +899,37 @@ func _test_platformer() -> void:
 		make.call("", data).queue_free()
 
 	# In the game: losing the last heart ends the run; paying on revives you.
-	game._room_level = 0
-	game._room_phase = "fade_in"
-	game._room_t = 0.0
-	for i in 60:
+	game.enter_room(0)
+	for i in 90:
 		game.step(DT)
 	_check(game._room != null and game.pad.visible and not game.track.visible, "into the 2D section")
+	_check(game._room.global_position.length() < 0.01 and game.player.position.length() < 20.0,
+		"the level is the middle of the world while the road is out of sight")
 	var level_before := Settings.next_level
 	game._room.hearts = 1
 	game._room.pos.y = -10.0
+	for i in 12:
+		game.step(DT)
+	_check(game._room_phase == "leave" and game.run.troll_left > 0.0 and game.troll.visible,
+		"out of hearts: the troll comes as you are thrown back to the road")
 	for i in 90:
 		game.step(DT)
-	_check(not game.in_room() and not game.run.over and game.run.troll_left > 0.0 and Settings.next_level == level_before,
+	_check(not game.in_room() and not game.run.over and game.run.troll_left > 0.0 and Settings.next_level == level_before
+		and game.player.lane == 0 and game.troll.visible,
 		"out of hearts: thrown back to the road with the troll behind you")
 	game.free()
 
+	_test_gate_held()
+
 	# Finishing a section pays for its runes and moves on to the next level.
 	game = _new_game("straight")
-	game._room_level = 0
-	game._room_phase = "fade_in"
-	game._room_t = 0.0
-	for i in 40:
+	var time_before: float = game.run.time
+	game.enter_room(0)
+	for i in 90:
 		game.step(DT)
 	var room: PlatformSection = game._room
 	room.runes = 3
 	var coins_before: int = game.run.coins
-	var time_before: float = game.run.time
 	room.pos = Vector2(room.exit_cell.x + 0.5, room.exit_cell.y)
 	for i in 90:
 		game.step(DT)
@@ -822,6 +939,94 @@ func _test_platformer() -> void:
 	_check(game.run.time - time_before < 0.6, "the run's clock waits in the section (%.1f s)" % (game.run.time - time_before))
 	game.free()
 	Settings.next_level = 0
+
+
+## Half way into a 2D section: pausing holds it all where it is, turning the
+## phone goes on working, and the road can be moved under it (floating origin).
+func _test_gate_held() -> void:
+	var game: Node = _new_game("straight")
+	var level_before := Settings.next_level
+	game.run.invincible = true
+	for i in 60:
+		game.step(DT)
+	game.enter_room(0)
+	for i in 30:
+		game.step(DT)
+	var side: float = game._room_side
+	_check(game._room_phase == "enter" and side > 0.3 and side < 0.6, "half way in (%.2f)" % side)
+	# Paused: nothing moves on, and the picture stays as it is (the camera
+	# only settles, as it does when the runner is paused).
+	game.pause()
+	var held := _picture(game)
+	var distance: float = game.run.distance
+	var worst := {}
+	var settled := {}
+	var last := held
+	for i in 45:
+		game.step(DT)
+		var now := _picture(game)
+		_steps(worst, last, now)
+		last = now
+	_steps(settled, held, last)
+	_check(game.state == "paused" and game._room_side == side and game.run.distance == distance and _smooth(worst)
+		and settled.cam < 1.0 and settled.turn < 0.5 and settled.player < 1.0,
+		"paused half way in: it all waits (%s; settles %.2f m)" % [_steps_text(worst), settled.cam])
+	# On again after the 3-2-1.
+	game.resume()
+	var before := _picture(game)
+	worst = {}
+	for i in int(60 * game.tuning.continue_countdown) + 4:
+		game.step(DT)
+		var now := _picture(game)
+		_steps(worst, before, now)
+		before = now
+	_check(game.state == "running" and game._room_side > side and _smooth(worst), "and goes on after the countdown (%s)" % _steps_text(worst))
+	# The world moved under it (as the floating origin does): the same picture.
+	held = _picture(game)
+	var room_at: Vector3 = game._room.global_position
+	game._move_world(Vector3(120.0, 3.0, -75.0))
+	worst = {}
+	_steps(worst, held, _picture(game))
+	_check(game._room.global_position.distance_to(room_at - Vector3(120.0, 3.0, -75.0)) < 0.001 and worst.cam < 0.001
+		and worst.player < 0.001, "the world can be moved under it (%s)" % _steps_text(worst))
+	# The phone turned upright while the camera swings: both go on, smoothly.
+	var size := root.size
+	root.size = Vector2i(720, 1280)
+	before = _picture(game)
+	worst = {}
+	var upright := 0.0
+	for i in 90:
+		game.step(DT)
+		var now := _picture(game)
+		_steps(worst, before, now)
+		before = now
+		upright = maxf(upright, game._upright)
+	# (The view is measured across the other side of the screen from the
+	# tick it turns, so its number changes there; the picture does not.)
+	_check(upright >= 1.0 and worst.cam < CAM_STEP and worst.turn < CAM_TURN and worst.player < PLAYER_STEP,
+		"the phone turned half way in: the camera goes on in one motion (%s)" % _steps_text(worst))
+	var look: Vector3 = -game.camera.global_transform.basis.z
+	_check(game._room_phase == "play" and game._room_side >= 1.0 and look.dot(-game._room.global_transform.basis.z) > 0.999
+		and not game.track.visible, "and it ends in the level, seen from the side")
+	# Paused on the way out too.
+	game._room.pos = Vector2(game._room.exit_cell.x + 0.5, game._room.exit_cell.y)
+	for i in 30:
+		game.step(DT)
+	side = game._room_side
+	game.pause()
+	for i in 30:
+		game.step(DT)
+	_check(game._room_phase == "leave" and game._room_side == side and side > 0.4 and side < 0.7, "paused half way out (%.2f)" % side)
+	game.menus.hide_all()
+	game.state = "running"
+	for i in 90:
+		game.step(DT)
+	_check(not game.in_room() and game._room == null and game.track.visible and game.player.lane == 0, "and out on the road")
+	for i in 5:
+		game.step(DT)
+	game.free()
+	root.size = size
+	Settings.next_level = level_before
 
 
 ## Swipes from any finger, and a swipe that keeps going counts again.
@@ -1028,6 +1233,247 @@ func _test_enemies(make: Callable, tu: GameTuning) -> void:
 	var rest := TouchPad.directions(Vector2(0.1, 0.1))
 	_check(d.right and not d.up and u.up and not u.right and diag.right and not diag.down
 		and not (rest.left or rest.right or rest.up or rest.down), "the stick walks, climbs and drops as meant")
+
+
+## The feel of the fights: the axe's combo, the parry, hit-stop that never
+## freezes the game, guard breaks, deaths that cannot hurt, and the enemies'
+## special moves.
+func _test_combat(make: Callable, tu: GameTuning) -> void:
+	var arena := """
+		#....................#
+		#....................#
+		#....................#
+		#.S..........X.......#
+		######################
+	"""
+	var put := func(kind: String, x: float, dir: int) -> Array:
+		var pf: PlatformSection = make.call(arena)
+		pf.exit_cell = Vector2i(-50, -50)
+		pf.pos = Vector2(8.5, 1.0)
+		pf.facing = 1
+		if kind == "":
+			return [pf, null]
+		var e := PlatformEnemy.new(kind, Vector2(x, 1.0), dir, EnemyArt.build(kind))
+		pf.add_child(e.node)
+		pf.enemies.append(e)
+		return [pf, e]
+	# The combo: three swings chained on timing, the third the heavy one; it starts over if you wait.
+	var pair: Array = put.call("", 0.0, 1)
+	var pf: PlatformSection = pair[0]
+	var seen: Array[int] = []
+	var powers: Array[int] = []
+	var last := -1
+	for i in 120:
+		var c := pf.combat
+		var press: bool = i == 0 or (c.active and c.index < 2 and tu.pf_attack_time - pf._attack > tu.pf_axe_windup + 0.05 and not c.queued)
+		pf.step(DT, {"action_pressed": press})
+		if c.active and pf._swing != last:
+			last = pf._swing
+			seen.append(c.index)
+			powers.append(c.power)
+	_check(seen == [0, 1, 2] and powers == [1, 1, 2] and not pf.combat.active,
+		"the axe's combo: three different swings chained on timing, the last one heavy (%s)" % [seen])
+	pf.step(DT, {"action_pressed": true})
+	_check(pf.combat.active and pf.combat.index == 0, "after the combo (or a pause) the next swing starts it again")
+	for i in 30:
+		pf.step(DT, {})
+	pf.step(DT, {"action_pressed": true}) # 0.2 s after the swing ended: still in time
+	for i in 12:
+		pf.step(DT, {})
+	_check(pf.combat.index == 1, "a press just after a swing still continues the combo")
+	for i in 60:
+		pf.step(DT, {})
+	pf.step(DT, {"action_pressed": true})
+	_check(pf.combat.index == 0, "too late, and it starts over")
+	pf.queue_free()
+	# Hit-stop: a landed hit holds everything for a few frames, never longer, and presses are kept.
+	pair = put.call("draug", 9.6, -1)
+	pf = pair[0]
+	var draug: PlatformEnemy = pair[1]
+	pf.step(DT, {"action_pressed": true})
+	var frozen := 0
+	var longest := 0
+	var held_at := Vector2.ZERO
+	var moved_while_frozen := false
+	for i in 40:
+		var before := draug.pos
+		var was := pf.combat.freeze > 0.0
+		pf.step(DT, {})
+		if was:
+			frozen += 1
+			moved_while_frozen = moved_while_frozen or draug.pos != before
+		longest = maxi(longest, int(ceil(pf.combat.freeze / DT)))
+	_check(draug.hp == 1 and frozen >= 2 and frozen <= 9 and not moved_while_frozen and pf.combat.freeze <= 0.0,
+		"a hit stops the fight for a few frames (%d) and it goes on" % frozen)
+	var x0 := pf.pos.x
+	pf.combat.hit_stop(5.0) # however long is asked for, it is capped
+	_check(pf.combat.freeze <= 0.15, "hit-stop is capped (%.2f s)" % pf.combat.freeze)
+	pf.step(DT, {"action_pressed": true, "jump_pressed": true, "jump": true})
+	var jumped := false
+	for i in 30:
+		pf.step(DT, {"left": true, "jump": true})
+		jumped = jumped or not pf.on_floor
+	_check(pf.pos.x < x0 - 1.0 and jumped and pf._swing >= 2, "after it the game runs on, and what was pressed meanwhile counts")
+	pf.queue_free()
+	# The shield: raised early it blocks (pushed back, the attacker shoved); raised just in time it parries.
+	for parry: bool in [false, true]:
+		pair = put.call("viking", 9.8, -1)
+		pf = pair[0]
+		var viking: PlatformEnemy = pair[1]
+		var hearts := pf.hearts
+		var pushed := 0.0
+		var open := 0
+		var reeled := false
+		for i in 300:
+			var up: bool = viking.attacking() and (not parry or viking.state == "swing" or viking.timer <= 0.03)
+			if viking.state == "walk" or viking.state == "chase" or viking.state == "retreat":
+				pf.pos = Vector2(viking.pos.x - 1.3, 1.0)
+				pf.vel = Vector2.ZERO
+			pf.step(DT, {"block": true} if up else {})
+			pushed = maxf(pushed, absf(pf.vel.x))
+			reeled = reeled or viking.state == "stagger"
+			if viking.state == "stagger" or (viking.state == "rest" and viking.move == ""):
+				open += 1
+			if open > 0 and viking.guarded():
+				break
+		if parry:
+			_check(reeled and pf.hearts == hearts and pf.combat.parries == 1 and open * DT > 1.0 and pushed < 1.0,
+				"a block just as the blow lands is a parry: he reels, wide open, for %.1f s" % (open * DT))
+		else:
+			_check(not reeled and pf.hearts == hearts and pf.combat.parries == 0 and pushed > 2.0 and open * DT < 1.0,
+				"a blow on the raised shield pushes you back (%.1f m/s) and leaves him open %.1f s" % [pushed, open * DT])
+		pf.queue_free()
+	# The combo's last blow breaks the viking's guard; a hit then lands.
+	pair = put.call("viking", 9.7, -1)
+	pf = pair[0]
+	var viking: PlatformEnemy = pair[1]
+	viking._wait = 9.0 # (he would answer; this is about the shield)
+	var broke := false
+	for i in 90:
+		var c := pf.combat
+		pf.pos.x = minf(pf.pos.x, viking.pos.x - 1.2)
+		pf.step(DT, {"action_pressed": i == 0 or (c.active and c.index < 2 and tu.pf_attack_time - pf._attack > tu.pf_axe_windup + 0.05 and not c.queued)})
+		broke = broke or viking.state == "stagger"
+		if broke:
+			break
+	_check(broke and viking.hp == 2, "the third swing of the combo breaks the viking's guard")
+	pf.queue_free()
+	# A dying enemy cannot hurt, falls its own way and is gone within 1.5 s; no flattening.
+	for kind: String in ["wolf", "vette", "viking", "volve", "draug"]:
+		pair = put.call(kind, 9.3, -1)
+		pf = pair[0]
+		var e: PlatformEnemy = pair[1]
+		var hearts := pf.hearts
+		e.state = "rest"
+		e.timer = 1.0
+		e.rage = kind == "draug" # (its first fall is the heap of bones)
+		e.hp = 1
+		e.take_hit(pf.pos.x, false)
+		var flat := false
+		var ticks := 0
+		while not e.gone and ticks < 200:
+			pf.pos = Vector2(e.pos.x - 0.2, 1.0) # right on top of it
+			pf.step(DT, {})
+			ticks += 1
+			flat = flat or absf(e.node.basis.y.length() - 1.0) > 0.01
+		_check(not e.alive and e.gone and pf.hearts == hearts and not flat and ticks * DT > 0.4 and ticks * DT <= 1.6,
+			"the %s dies in %.1f s without hurting or flattening" % [kind, ticks * DT])
+		pf.queue_free()
+	# The draug rises angrier and faster, once.
+	pair = put.call("draug", 14.5, -1)
+	pf = pair[0]
+	draug = pair[1]
+	draug.take_hit(0.0, false)
+	draug.take_hit(0.0, false)
+	for i in int(60 * (PlatformEnemy.BONES_TIME + PlatformEnemy.RISE_TIME + 0.5)):
+		pf.step(DT, {})
+	var fast := absf(draug.vel.x)
+	draug.take_hit(0.0, false)
+	draug.take_hit(0.0, false)
+	_check(draug.rage and fast > PlatformEnemy.WALK.draug + 0.3 and not draug.alive, "the draug rises angrier (%.1f m/s), and its second fall is the last" % fast)
+	pf.queue_free()
+	# The wolf's lunge parried: it reels instead of you.
+	pair = put.call("wolf", 12.5, -1)
+	pf = pair[0]
+	var wolf: PlatformEnemy = pair[1]
+	var hearts := pf.hearts
+	var dazed := false
+	for i in 120:
+		var up: bool = wolf.state == "lunge" and absf(wolf.pos.x - pf.pos.x) < 1.9
+		pf.step(DT, {"block": true} if up else {})
+		dazed = dazed or wolf.state == "stagger"
+	_check(dazed and pf.hearts == hearts, "a parried wolf reels")
+	pf.queue_free()
+	# The volve: a parried bolt flies back at her; her trap is not stopped by the shield.
+	pair = put.call("volve", 14.5, -1)
+	pf = pair[0]
+	var volve: PlatformEnemy = pair[1]
+	for i in 200:
+		var near := false
+		for b in pf.bolts:
+			near = near or (not b.mine and absf(b.pos.x - pf.pos.x) < 0.9)
+		pf.step(DT, {"block": true} if near else {})
+		if volve.hp < 2:
+			break
+	_check(volve.hp == 1, "a parried bolt flies back and hurts her")
+	hearts = pf.hearts
+	pf._hurt = 0.0
+	pf.lay_trap(pf.pos)
+	var warned := 0
+	while pf.hearts == hearts and warned < 200:
+		pf.pos.x = 8.5
+		pf.step(DT, {"block": true})
+		warned += 1
+	_check(pf.hearts == hearts - 1 and warned * DT >= tu.pf_trap_fuse - 0.05, "a rune trap warns for %.1f s, then burns through the shield" % (warned * DT))
+	pf.queue_free()
+	# The vette robs you of coins you found here instead of a heart; beating it gives them back.
+	pair = put.call("vette", 12.5, -1)
+	pf = pair[0]
+	var vette: PlatformEnemy = pair[1]
+	for i in 3:
+		pf.items.append({"pos": Vector2(-9.0, -9.0), "kind": "coin", "node": Node3D.new(), "taken": true})
+	hearts = pf.hearts
+	pf.coins = 3
+	vette.pos = Vector2(pf.pos.x + 0.3, 1.0)
+	pf.step(DT, {})
+	_check(vette.loot == 3 and vette.state == "flee" and pf.coins == 0 and pf.hearts == hearts, "the vette steals coins and runs off")
+	vette.take_hit(pf.pos.x, false)
+	pf.pos = Vector2(vette.pos.x - 0.8, 1.0)
+	vette.alive = true
+	vette.hp = 1
+	vette.dying = -1.0
+	vette.state = "rest"
+	vette.timer = 1.0
+	vette.vel = Vector2.ZERO
+	pf._hurt = 0.0
+	pf._stun = 0.0
+	pf.step(DT, {"action_pressed": true})
+	for i in 14:
+		pf.step(DT, {})
+	_check(not vette.alive and pf.coins == 3, "beating it gets them back")
+	for item in pf.items:
+		item.node.free()
+	pf.queue_free()
+	# They take turns: with one in its windup the other holds off.
+	pair = put.call("viking", 9.8, -1)
+	pf = pair[0]
+	var other := PlatformEnemy.new("draug", Vector2(7.2, 1.0), 1, EnemyArt.build("draug"))
+	pf.add_child(other.node)
+	pf.enemies.append(other)
+	var both := false
+	var each := {}
+	for i in 600:
+		pf.hearts = 9
+		pf.pos = Vector2(8.5, 1.0)
+		pf.step(DT, {})
+		var a: PlatformEnemy = pf.enemies[0]
+		both = both or (a.attacking() and other.attacking())
+		if a.attacking():
+			each["viking"] = true
+		if other.attacking():
+			each["draug"] = true
+	_check(not both and each.size() == 2, "two enemies take turns attacking")
+	pf.queue_free()
 
 
 ## Checks a level can be played through, roughly: places you can stand,

@@ -12,12 +12,14 @@ extends RefCounted
 ## Bands, in the order they are drawn:
 ##   TILES     surfaces that repeat; solid, drawn first
 ##   BACKDROP  the far painting; solid
+##   LEVEL     the level's own painting of its ground (tools/make_pf_levels.py);
+##             cut out, but drawn like something solid
 ##   BACK      cut-outs behind the play plane
 ##   FIRE_BACK lights (added) behind the play plane
 ##   PLAY      cut-outs on and just around the play plane
 ##   FIRE      lights (added) on the play plane
 ##   FRONT     the dim foreground; never over a place someone can stand
-enum {TILES, BACKDROP, BACK, FIRE_BACK, PLAY, FIRE, FRONT, BANDS}
+enum {TILES, BACKDROP, LEVEL, BACK, FIRE_BACK, PLAY, FIRE, FRONT, BANDS}
 
 const BEHIND := -0.95 ## cut-outs and lights further back than this go in the back bands
 
@@ -31,6 +33,9 @@ uniform vec3 ambient : source_color = vec3(1.0);
 uniform vec3 haze : source_color = vec3(0.5);
 uniform vec3 fire : source_color = vec3(1.0, 0.6, 0.25);
 uniform float fire_gain = 2.0;
+// How much of the picture is there, 0 to 1: it comes and goes through the
+// track's pattern of pixels, on the ones the track leaves (main.gd).
+global uniform float pf_shown;
 varying vec2 lm;
 varying vec4 extra; // haze, share of the fire light, sway, layer
 varying float reach; // less of the fires' light the further from the play plane
@@ -51,6 +56,7 @@ void fragment() {
 	vec3 c = t.rgb * COLOR.rgb * 2.0 * (ambient + glow * fire * (fire_gain * reach));
 	ALBEDO = mix(c, haze, extra.x);
 	ALPHA_OUT
+	SHOWN
 }
 """
 
@@ -65,7 +71,8 @@ void fragment() {
 	vec4 lit = texture(paint, UV);
 	vec3 t = lit.rgb * lit.a;
 	float beat = 1.0 + extra.y * 0.22 * sin(TIME * 10.0 + extra.w * 40.0) * sin(TIME * 23.0 + extra.w * 17.0);
-	ALBEDO = t * COLOR.rgb * 2.0 * COLOR.a * fire_gain * beat * (1.0 - extra.x);
+	// (Light shows over anything: it comes last and goes first.)
+	ALBEDO = t * COLOR.rgb * 2.0 * COLOR.a * fire_gain * beat * (1.0 - extra.x) * pf_shown * pf_shown * pf_shown;
 }
 """
 
@@ -92,7 +99,10 @@ void fragment() {
 	vec3 c = t.rgb * COLOR.rgb * 2.0 * ambient;
 	ALBEDO = mix(c, haze, extra.x);
 	float open = 1.0 - smoothstep(0.08, 0.5, texture(light_map, hit).a);
-	ALPHA = t.a * COLOR.a * open * side_on;
+	// Things marked to stay (posts from floor to roof) show over the play
+	// plane too, but never in the middle of the screen, where you are.
+	float aside = smoothstep(0.14, 0.3, abs(SCREEN_UV.x - 0.5));
+	ALPHA = t.a * COLOR.a * mix(open, aside, extra.y) * side_on * pf_shown;
 }
 """
 
@@ -301,6 +311,30 @@ func _tile_uv(p: Vector3, depth_uv: bool) -> Vector2:
 	return Vector2(p.x, -p.y)
 
 
+## Where cell (cx, cy) of the level lies in its theme's own painting
+## (PfLevels, written by tools/make_pf_levels.py), or -1 if it has no paint.
+static func level_slot(theme: String, cx: int, cy: int) -> int:
+	var col := cx + PfLevels.MARGIN
+	var row := PfLevels.ROWS - PfLevels.BELOW - 1 - cy
+	if col < 0 or col >= PfLevels.COLS or row < 0 or row >= PfLevels.ROWS or not PfLevels.SLOTS.has(theme):
+		return -1
+	return PfLevels.SLOTS[theme][row * PfLevels.COLS + col]
+
+
+## The piece of the level's painting that belongs to cell (cx, cy), at depth
+## z. False if there is no paint there.
+func level_cell(theme: String, cx: int, cy: int, z: float) -> bool:
+	var slot := level_slot(theme, cx, cy)
+	if slot < 0:
+		return false
+	var tall: float = PfLevels.TALL[theme]
+	var x := float((slot % PfLevels.ACROSS) * PfLevels.CELL + 1)
+	var y := float((slot / PfLevels.ACROSS) * PfLevels.CELL + 1)
+	quad(LEVEL, Vector3(cx, cy, z), Vector3(cx + 1, cy, z), Vector3(cx + 1, cy + 1, z), Vector3(cx, cy + 1, z),
+		Rect2(x / 2048.0, y / tall, PfLevels.PX / 2048.0, PfLevels.PX / tall), 0)
+	return true
+
+
 ## A wall facing the camera, from (x0, y0) to (x1, y1) at depth z.
 func wall(layer: String, x0: float, y0: float, x1: float, y1: float, z: float, shade_low := 1.0) -> void:
 	surface(layer, Vector3(x0, y0, z), Vector3(x1, y0, z), Vector3(x1, y1, z), Vector3(x0, y1, z), shade_low)
@@ -339,6 +373,13 @@ func bake(level: PlatformLevel) -> ImageTexture:
 	var h := level.height * MAP_SCALE
 	var data := PackedByteArray()
 	data.resize(w * h * 4)
+	_bake_lights(data, w, h)
+	_bake_open(data, level, w, h)
+	return ImageTexture.create_from_image(Image.create_from_data(w, h, false, Image.FORMAT_RGBA8, data))
+
+
+## The fires' light, into the rgb of the light map's `data` (w x h pixels).
+func _bake_lights(data: PackedByteArray, w: int, h: int) -> void:
 	var acc := PackedFloat32Array()
 	acc.resize(w * h * 3)
 	for l in _lights:
@@ -365,6 +406,10 @@ func bake(level: PlatformLevel) -> ImageTexture:
 		data[i * 4] = mini(int(acc[i * 3] * 255.0), 255)
 		data[i * 4 + 1] = mini(int(acc[i * 3 + 1] * 255.0), 255)
 		data[i * 4 + 2] = mini(int(acc[i * 3 + 2] * 255.0), 255)
+
+
+## Where someone can be, into the alpha of the light map's `data`.
+func _bake_open(data: PackedByteArray, level: PlatformLevel, w: int, h: int) -> void:
 	# Where someone can be: free cells with something to stand on at most
 	# four cells below, here or up to three columns to either side (a jump
 	# across a gap); ladders and ropes.
@@ -393,53 +438,118 @@ func bake(level: PlatformLevel) -> ImageTexture:
 				for py in MAP_SCALE:
 					for px in MAP_SCALE:
 						data[((h - 1 - (cy * MAP_SCALE + py)) * w + cx * MAP_SCALE + px) * 4 + 3] = 255
-	return ImageTexture.create_from_image(Image.create_from_data(w, h, false, Image.FORMAT_RGBA8, data))
+
+
+## Solid paint appearing (SHOWN in the shaders): through the pattern of pixels
+## the track fades by (TrackArt.FADE_FRAGMENT), on the other half of them.
+const SHOWN_SOLID := """if (pf_shown < 0.999) {
+		float shown_n = fract(52.9829189 * fract(dot(floor(FRAGCOORD.xy), vec2(0.06711056, 0.00583715))));
+		if (1.0 - shown_n >= pf_shown) {
+			discard;
+		}
+	}"""
+
+static var _requested := {} ## paintings being read on another thread (request)
+## True while a section is finished in one go: paintings still being read are waited for.
+static var blocking := false
+
+
+## Starts reading the theme's paintings on another thread, so commit_jobs()
+## need not wait for the disk.
+static func request(look: Dictionary) -> void:
+	for path: String in [look.backdrop, look.get("level", ""), "res://textures/pf/pf_tiles.png",
+			"res://textures/pf/pf_atlas.png"]:
+		if path != "" and not _textures.has(path) and not _requested.has(path) 				and not ResourceLoader.has_cached(path):
+			if ResourceLoader.load_threaded_request(path) == OK:
+				_requested[path] = true
+
+
+## The painting at `path`, or null while it is still being read.
+static func _painting(path: String) -> Texture:
+	if _textures.has(path):
+		return _textures[path]
+	if _requested.has(path):
+		if not blocking and ResourceLoader.load_threaded_get_status(path) == ResourceLoader.THREAD_LOAD_IN_PROGRESS:
+			return null
+		_requested.erase(path)
+		return ResourceLoader.load_threaded_get(path)
+	return load(path)
 
 
 ## Builds the meshes under `root`. `look`: ambient, haze, fire (colours),
 ## fire_gain, backdrop (a texture path, or "").
 func commit(root: Node3D, level: PlatformLevel, look: Dictionary) -> void:
-	var map := bake(level)
+	for job in commit_jobs(root, level, look):
+		while not job.call():
+			pass
+
+
+## The same in small jobs (see PlatformArt.build_jobs): the light map, then
+## a band each. A band's job returns false while its painting is being read.
+func commit_jobs(root: Node3D, level: PlatformLevel, look: Dictionary) -> Array[Callable]:
+	var jobs: Array[Callable] = []
+	var shared := {}
+	var w := level.width * MAP_SCALE
+	var h := level.height * MAP_SCALE
+	var data := PackedByteArray()
+	data.resize(w * h * 4)
+	jobs.append(func() -> bool:
+		_bake_lights(data, w, h)
+		return true)
+	jobs.append(func() -> bool:
+		_bake_open(data, level, w, h)
+		shared["map"] = ImageTexture.create_from_image(Image.create_from_data(w, h, false, Image.FORMAT_RGBA8, data))
+		return true)
 	for band in BANDS:
-		if _verts[band].is_empty():
-			continue
-		if band >= BACK:
-			_sort(band)
-		var arrays := []
-		arrays.resize(Mesh.ARRAY_MAX)
-		arrays[Mesh.ARRAY_VERTEX] = _verts[band]
-		arrays[Mesh.ARRAY_TEX_UV] = _uvs[band]
-		arrays[Mesh.ARRAY_COLOR] = _cols[band]
-		arrays[Mesh.ARRAY_CUSTOM0] = _extras[band]
-		var mesh := ArrayMesh.new()
-		mesh.add_surface_from_arrays(Mesh.PRIMITIVE_TRIANGLES, arrays, [], {},
-			Mesh.ARRAY_CUSTOM_RGBA8_UNORM << Mesh.ARRAY_FORMAT_CUSTOM0_SHIFT)
-		var m := ShaderMaterial.new()
-		m.shader = _shader(band)
-		m.render_priority = [0, 0, -4, -3, -2, -1, 2][band]
-		var paint: Texture
-		if band == BACKDROP:
-			paint = load(look.backdrop)
-		else:
-			# (Kept between sections: loading them again would be a hitch.)
-			var path := "res://textures/pf/pf_tiles.png" if band == TILES else "res://textures/pf/pf_atlas.png"
-			if not _textures.has(path):
-				_textures[path] = load(path)
-			paint = _textures[path]
-		m.set_shader_parameter("paint", paint)
-		m.set_shader_parameter("light_map", map)
-		m.set_shader_parameter("level_size", level_size)
-		m.set_shader_parameter("ambient", look.paint_ambient)
-		m.set_shader_parameter("haze", look.haze)
-		m.set_shader_parameter("fire", look.fire)
-		m.set_shader_parameter("fire_gain", look.glow_gain if band == FIRE or band == FIRE_BACK else look.fire_gain)
-		var node := MeshInstance3D.new()
-		node.name = "Paint%d" % band
-		node.mesh = mesh
-		node.material_override = m
-		node.cast_shadow = GeometryInstance3D.SHADOW_CASTING_SETTING_OFF
-		node.extra_cull_margin = 2.0
-		root.add_child(node)
+		jobs.append(func() -> bool: return _commit_band(root, band, shared.map, look))
+	return jobs
+
+
+func _commit_band(root: Node3D, band: int, map: ImageTexture, look: Dictionary) -> bool:
+	if _verts[band].is_empty():
+		return true
+	var paint: Texture
+	if band == BACKDROP:
+		paint = _painting(look.backdrop)
+	elif band == LEVEL:
+		paint = _painting(look.level)
+	else:
+		# (Kept between sections: loading them again would be a hitch.)
+		var path := "res://textures/pf/pf_tiles.png" if band == TILES else "res://textures/pf/pf_atlas.png"
+		paint = _painting(path)
+		if paint != null:
+			_textures[path] = paint
+	if paint == null:
+		return false
+	if band >= BACK:
+		_sort(band)
+	var arrays := []
+	arrays.resize(Mesh.ARRAY_MAX)
+	arrays[Mesh.ARRAY_VERTEX] = _verts[band]
+	arrays[Mesh.ARRAY_TEX_UV] = _uvs[band]
+	arrays[Mesh.ARRAY_COLOR] = _cols[band]
+	arrays[Mesh.ARRAY_CUSTOM0] = _extras[band]
+	var mesh := ArrayMesh.new()
+	mesh.add_surface_from_arrays(Mesh.PRIMITIVE_TRIANGLES, arrays, [], {},
+		Mesh.ARRAY_CUSTOM_RGBA8_UNORM << Mesh.ARRAY_FORMAT_CUSTOM0_SHIFT)
+	var m := ShaderMaterial.new()
+	m.shader = _shader(band)
+	m.render_priority = [0, 0, 0, -4, -3, -2, -1, 2][band]
+	m.set_shader_parameter("paint", paint)
+	m.set_shader_parameter("light_map", map)
+	m.set_shader_parameter("level_size", level_size)
+	m.set_shader_parameter("ambient", look.paint_ambient)
+	m.set_shader_parameter("haze", look.haze)
+	m.set_shader_parameter("fire", look.fire)
+	m.set_shader_parameter("fire_gain", look.glow_gain if band == FIRE or band == FIRE_BACK else look.fire_gain)
+	var node := MeshInstance3D.new()
+	node.name = "Paint%d" % band
+	node.mesh = mesh
+	node.material_override = m
+	node.cast_shadow = GeometryInstance3D.SHADOW_CASTING_SETTING_OFF
+	node.extra_cull_margin = 2.0
+	root.add_child(node)
+	return true
 
 
 ## Puts a band's quads in order, furthest first (as added, at the same
@@ -483,16 +593,23 @@ static func _shader(band: int) -> Shader:
 		var sampler := "sampler2D"
 		var filter := "filter_linear_mipmap, repeat_disable"
 		var sample := "texture(paint, UV)"
-		var alpha := "ALPHA = t.a * COLOR.a;"
+		var alpha := "ALPHA = t.a * COLOR.a * pf_shown;"
+		var shown := ""
 		match band:
 			TILES:
 				sampler = "sampler2DArray"
 				filter = "filter_linear_mipmap_anisotropic, repeat_enable"
 				sample = "texture(paint, vec3(UV, floor(extra.w * 255.0 + 0.5)))"
 				alpha = ""
+				shown = SHOWN_SOLID
 			BACKDROP:
 				filter = "filter_linear, repeat_enable"
 				alpha = ""
+				shown = SHOWN_SOLID
+			LEVEL:
+				filter = "filter_linear, repeat_disable"
+				alpha = "if (t.a < 0.5) { discard; }"
+				shown = SHOWN_SOLID
 			BACK, PLAY:
 				modes += ", blend_mix, depth_draw_never"
 			FIRE_BACK, FIRE:
@@ -503,6 +620,6 @@ static func _shader(band: int) -> Shader:
 				modes += ", blend_mix, depth_draw_never"
 		var shader := Shader.new()
 		shader.code = code.replace("MODES", modes).replace("SAMPLER", sampler).replace("FILTER", filter) \
-				.replace("SAMPLE", sample).replace("ALPHA_OUT", alpha)
+				.replace("SAMPLE", sample).replace("ALPHA_OUT", alpha).replace("SHOWN", shown)
 		_shaders[band] = shader
 	return _shaders[band]

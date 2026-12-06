@@ -4,7 +4,9 @@ class_name Graphics
 ##
 ##   Lav      no MSAA, no sun shadows, no glow, the 3D picture drawn at 0.75
 ##            of the screen's size, under half of the small plants and stones
-##            beside the path and half of the animals.
+##            beside the path, a third of the grass tufts (drawn less far
+##            off) and half of the animals; the path's surfaces
+##            are mixed the cheaper way, without puddles (GroundArt.SHADER).
 ##   Middels  what the game has always used on a phone: MSAA 2x, sun shadows
 ##            to 35 m, glow, full size, everything beside the path.
 ##   Høy      MSAA 4x, softer sun shadows to 60 m on a larger shadow map.
@@ -17,16 +19,18 @@ const HIGH := 2
 const NAMES: PackedStringArray = ["LAV", "MIDDELS", "HØY"]
 const LEVELS: Array[Dictionary] = [
 	{"msaa": Viewport.MSAA_DISABLED, "scale": 0.75, "shadows": false, "shadow_far": 35.0, "glow": false,
-		"clutter": 0.45, "fauna": 0.5},
+		"clutter": 0.45, "tufts": 0.3, "fauna": 0.5, "ground_detail": false},
 	{"msaa": Viewport.MSAA_2X, "scale": 1.0, "shadows": true, "shadow_far": 35.0, "glow": true,
-		"clutter": 1.0, "fauna": 1.0},
+		"clutter": 1.0, "tufts": 1.0, "fauna": 1.0, "ground_detail": true},
 	{"msaa": Viewport.MSAA_4X, "scale": 1.0, "shadows": true, "shadow_far": 60.0, "glow": true,
-		"clutter": 1.0, "fauna": 1.0},
+		"clutter": 1.0, "tufts": 1.0, "fauna": 1.0, "ground_detail": true},
 ]
 
 ## Share of the small things beside the path (GroundArt) and of the animals
 ## (GroundArt.fauna) that are placed. Read when a stretch of road is built.
 static var clutter := 1.0
+## Share of the grass tufts along the path that are placed (GroundArt, tufts).
+static var tufts := 1.0
 static var fauna := 1.0
 
 
@@ -39,7 +43,9 @@ static func level() -> Dictionary:
 static func apply(viewport: Viewport, sun: DirectionalLight3D = null, env: Environment = null) -> void:
 	var data := level()
 	clutter = data.clutter
+	tufts = data.tufts
 	fauna = data.fauna
+	GroundArt.set_detail(data.ground_detail)
 	if viewport != null:
 		viewport.msaa_3d = data.msaa
 		viewport.scaling_3d_mode = Viewport.SCALING_3D_MODE_BILINEAR

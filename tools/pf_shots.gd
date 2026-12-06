@@ -31,11 +31,9 @@ func _run() -> void:
 	for i in 30:
 		game.step(DT)
 	await process_frame
-	game._room_level = index
-	game._room_phase = "fade_in"
-	game._room_t = 0.0
+	game.enter_room(index)
 	var began := Time.get_ticks_usec()
-	while game._room == null:
+	while game._room_phase != "play" or game._room_side < 1.0:
 		game.step(DT)
 	var build_ms := (Time.get_ticks_usec() - began) / 1000.0
 	var room: PlatformSection = game._room
@@ -75,7 +73,6 @@ func _run() -> void:
 		for i in 12:
 			game.step(DT)
 			await process_frame
-		game.hud.show_room(0.0)
 		game.hud._room.visible = false # the level's name
 		game.player.visible = true
 		# Frame cost, averaged over some frames standing here.

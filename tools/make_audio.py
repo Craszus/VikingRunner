@@ -1,10 +1,16 @@
-"""Makes the game's placeholder sounds and music into audio/*.wav.
+"""Old synthesised placeholder sound effects and a placeholder village song.
 
-Everything is synthesised here (no samples), so it can be tuned and
-remade:  python tools/make_audio.py
-Effects are short; the two songs loop seamlessly.
+The game's effects now come from Stable Audio Open (tools/comfy/make_sfx.py),
+so by default this script writes nothing that would overwrite them:
+         python tools/make_audio.py --music    (the placeholder music_village.wav)
+         python tools/make_audio.py --placeholder-effects
+                                               (the old synthesised effects into
+                                                audio/*.wav, overwriting the real ones)
+The run and menu music are ACE-Step tracks (tools/comfy/make_music.py,
+audio/music_*.ogg); this script never writes those.
 """
 import os
+import sys
 import wave
 
 import numpy as np
@@ -222,45 +228,6 @@ def drone(hz, length):
     return x * wobble
 
 
-def song_run():
-    """D dorian, 126 bpm, 16 bars: drone, frame drum, bowed melody."""
-    bpm = 126
-    beat = 60 / bpm
-    bars = 16
-    n = int(round(bars * 4 * beat * RATE))
-    track = np.zeros(n)
-    track += drone(note_hz(38), n) * 0.18 + drone(note_hz(45), n) * 0.1  # D2 and A2
-    # Drums: boom on 1 and 3, a lighter hit on the and of 4, taps on the eighths.
-    for bar in range(bars):
-        for b, loud in [(0, 1.0), (2, 0.8), (3.5, 0.55)]:
-            place(track, int((bar * 4 + b) * beat * RATE), drum() * 0.55 * loud)
-        for e in range(8):
-            if e % 2:
-                place(track, int((bar * 4 + e * 0.5) * beat * RATE), tap() * 0.35)
-    # Melody: (MIDI note or None for rest, beats). Two four-bar phrases, A A' B B'.
-    a = [(62, 1), (65, 0.5), (67, 0.5), (69, 1), (67, 0.5), (65, 0.5),
-         (64, 1), (62, 0.5), (64, 0.5), (65, 2),
-         (67, 1), (69, 0.5), (72, 0.5), (69, 1), (67, 1),
-         (65, 1.5), (64, 0.5), (62, 2)]
-    a2 = a[:-2] + [(64, 0.5), (60, 0.5), (62, 2)]
-    b = [(69, 1.5), (72, 0.5), (74, 1), (72, 1),
-         (69, 1), (67, 1), (65, 2),
-         (67, 1.5), (69, 0.5), (67, 1), (65, 1),
-         (64, 1), (65, 1), (67, 2)]
-    b2 = b[:-3] + [(64, 1), (62, 1), (62, 2)]
-    at = 0.0
-    for note, beats in a + a2 + b + b2:
-        if note is not None:
-            place(track, int(at * beat * RATE), fiddle(note_hz(note), beats * beat * 0.95) * 0.32)
-        at += beats
-    # Bass pulse on the root, following the phrase roots.
-    roots = [38, 38, 41, 38, 43, 41, 36, 38] * 2
-    for bar in range(bars):
-        for q in range(4):
-            place(track, int((bar * 4 + q) * beat * RATE), pluck(note_hz(roots[bar]), beat * 0.9) * 0.3)
-    return track
-
-
 def song_village():
     """D major/mixolydian, 104 bpm, 16 bars: lute, flute, hand drum."""
     bpm = 104
@@ -297,6 +264,7 @@ def song_village():
 
 
 if __name__ == "__main__":
-    effects()
-    save("music_run", song_run(), 0.7)
-    save("music_village", song_village(), 0.7)
+    if "--placeholder-effects" in sys.argv:
+        effects()
+    if "--music" in sys.argv:
+        save("music_village", song_village(), 0.7)

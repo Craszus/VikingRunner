@@ -76,11 +76,40 @@ Til sammen under 100k trekanter på skjermen og under 150 tegnekall.
 7. Trollet på samme måte.
 8. Sammenligne skjermbilder med referansene. Det som ikke holder, går til Meshy.
 
-## 2D-seksjonene (2,5D), fra 2026-12-06
+## 2D-seksjonene (2,5D), fra 2026-12-06 (runde 2)
 
 Seksjonene bak portene tegnes som et malt bilde i lag, etter 2,5D-referansene i `docs/references/25d_*.jpg`.
 
-- **Male:** `python tools/comfy/pf_paint.py` maler flater, utklipp og bakgrunner lokalt med ComfyUI/Qwen til `art/generated/pf/`. Alle ledetekstene står i skriptet.
-- **Teksturer:** `python tools/make_pf_textures.py` lager `textures/pf/pf_tiles.png` (flater som gjentas, en teksturtabell), `pf_atlas.png` (utklipp og lys), `bg_<sted>.png` (fjerneste lag) og `scripts/platformer/pf_atlas.gd` (hvor hver bit ligger). Kjør `godot --headless --path . --import` etterpå.
-- **I spillet:** `scripts/platformer/pf_batch.gd` samler alt i sju masker (ett tegnekall per lag): flater, bakgrunn, utklipp bak, lys bak, spilleplan, lys, forgrunn. Lyset fra ild er bakt inn i et lite lyskart per bane. Forgrunnen forsvinner i shaderen overalt der noen kan stå. `platform_art.gd` bygger banen per tema (`longhouse`, `roofs`, `fjord`, `barrow`, `ship`).
+- **Male:** `python tools/comfy/pf_paint.py [navn ...]` maler alt lokalt med ComfyUI/Qwen til `art/generated/pf/`. Alle ledetekstene står i skriptet:
+  - `mat_*`: store malerier av klippe, steinmur, husvegger og skipsside som bakken skjæres ut av.
+  - `edge_*`: striper langs toppene (torv, torvtak, mosegrodde heller, rekke).
+  - `cut_*`: utklipp (hus, graner, klipper med foss, mast, stavn, tauverk, steiner, røtter).
+  - `bg_*`: det fjerneste laget.
+- **Banens eget maleri:** `python tools/make_pf_levels.py [tema ...]` leser kartene i `scripts/platformer/levels.gd` og maler bakken i hver bane som ett bilde uten fliser, til `textures/pf/lv_<tema>.png` (2048 x 2048, 56 piksler per meter; bare cellene med maling i, pakket side om side) og `scripts/platformer/pf_levels.gd` (hvor hver celle ligger):
+  - De faste cellene skjæres ut av `mat_*`-maleriene med ujevn kant og tusjstrek. Gulvlinja flyttes aldri.
+  - Torv, mose eller rekke legges langs toppene og henger ut over kanten.
+  - Morgenlyset er malt inn: varmt ovenfra til venstre, kjølig og mørkere i dypet.
+  - Over takene blir de øverste to radene husvegger med dør og vinduer under torvtak.
+  - Bildene lagres som tapsbasert WebP (0,1–0,8 MB per bane) og ligger ukomprimert i minnet (16,7 MB) bare mens banen spilles.
+  - Må kjøres på nytt når et kart i `levels.gd` endres.
+- **Teksturer:** `python tools/make_pf_textures.py` lager `pf_tiles.png` (flater som gjentas, nå 512 per flis; brukes på topper, sider og i langhuset), `pf_atlas.png` (utklipp og lys), `bg_<sted>.png` og `scripts/platformer/pf_atlas.gd`. Kjør `godot --headless --path . --import` etterpå.
+- **I spillet:** `scripts/platformer/pf_batch.gd` samler alt i åtte masker (ett tegnekall per lag): flater, bakgrunn, banens maleri, utklipp bak, lys bak, spilleplan, lys, forgrunn. Lyset fra ild er bakt inn i et lite lyskart per bane. Forgrunnen forsvinner der noen kan stå; stolpene i langhuset blir stående, men viker midt på skjermen. `platform_art.gd` bygger banen per tema: taubroer med hengende planker, rekkverk, runesteiner, steiner og tønner på gulvene, malt sjø rundt skipene, røtter og ras i gravhaugen.
 - **Sammenligne:** `godot --path . -s res://tools/pf_shots.gd -- <banenummer> <mappe> [x,x,x]` tar skjermbilder og skriver ut tegnekall og bildetid.
+
+## Fiendene i 2D-seksjonene, fra 2026-12-06
+
+Vetten, vikingen, draugen, volven og ulven er riggede modeller (`models/characters/enemy_<slag>.glb`): 3,6–4,7k trekanter, én 512-tekstur, to tegnekall hver (figur og kontur).
+
+- **Kilder:** `python tools/comfy/enemy_gen.py` rydder konseptbildene med Qwen (figuren forfra i T-positur uten våpen, og øks, skjold, kappe og stav hver for seg) og lager råmodellene med Pixal3D i `art/generated/enemies/`.
+- **Bygge:** `sh tools/make_enemies.sh [slag ...] [--sheets mappe]` kjører `tools/blender/enemy_build.py` (vette, viking, draug, volve) og `enemy_wolf.py`, og importerer i Godot. Skriptene lager lavpoly-kopi, baker teksturen inn i ett atlas, tilpasser et enkelt skjelett til modellens egne mål og vekter etter avstand til beina. Øks, skjold, kappe og stav følger bare sine egne bein, så de holder seg stive.
+- **Animasjoner:** står som nøkkelpositurer med easing i `tools/blender/enemy_anim.py` (anslag, rask handling, overskyting og ro; hode, våpen, kappe, hale og ører henger litt etter). Beina plasseres med IK, så en fot i bakken glir ikke: hver gangart er laget for én fart (`SPEEDS` i skriptet, speilet i `PlatformEnemy.GAIT`), og byggingen skriver ut hvor mye føttene glir (`slip ...`, under 3 mm per bilde). Skjoldet sitter i venstre hånd (eget bein, som øksa), og ulven har ørebein.
+  - Vette: `wait, run, flee, hop, land, pounce_windup, pounce, rest, hurt, stagger, death`.
+  - Viking: `idle, walk, chop_windup, chop, chop_rest, jab_windup, jab, jab_rest, bash_windup, bash, bash_rest, block, block_up, block_hit, hurt, stagger, death`.
+  - Draug: `idle, walk, run, swing_windup, swing, swing_rest, grab_windup, grab, grab_rest, bones, rise, hurt, stagger, death`.
+  - Volve: `idle, walk, charge, cast, charge3, cast3, trap_windup, trap, rest, hurt, stagger, death`.
+  - Ulv: `idle, walk, stalk, crouch, lunge, rest, snap_windup, snap, snap_rest, backhop, hurt, stagger, death`.
+- **Se på positurene:** `sh tools/enemy_sheet.sh <slag> <ut.png> [anim,anim] [kolonner]` tegner ark rett fra Blender uten å eksportere.
+- **Spilleren:** kombinasjonen bruker `attack`, `attack2` og `attack3` i `tools/blender/viking_anim.py` (bygges med `viking_rig.py`).
+- **I spillet:** `EnemyArt.build(slag)` laster modellen, gir den toon-shader og kontur (to tegnekall) og snur den litt mot kamera. Shaderen har `flash` (treff og varsel) og `dissolve` (død) som instans-uniformer, så alle av et slag deler ett materiale. `PlatformEnemy` velger animasjon etter tilstand og trekk, og snur figuren gjennom kameraet i stedet for å speilvende brått.
+- **Kamper:** reglene står i `scripts/platformer/pf_combat.gd` (øksekombinasjon, skjold og parering, treffstopp, sakte film, bolter og runefeller) og `platform_enemy.gd` (hvert slags trekk). Gnister, fliser, støv, runer og øksespor er to tegnekall i `combat_fx.gd` (én MultiMesh med 192 partikler og én bue).
+- **Sammenligne:** `godot --path . --resolution 1280x720 -s res://tools/combat_shots.gd -- <mappe> moves|fight|perf [bane] [bare]` tar opp hvert trekk, dueller mot en enkel bot og måler kostnaden; `python tools/combat_sheet.py <mappe>` lager kontaktark og MP4 (trenger ffmpeg).

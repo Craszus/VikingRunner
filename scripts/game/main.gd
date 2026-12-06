@@ -24,19 +24,34 @@ var warnings := 0
 var seed_value := 0
 var gate_times: Array[float] = [] ## run time at every gate reached, taken or not
 var next_gate_in := INF ## seconds, for the debug panel
-var _room_phase := "" ## "", "fade_in", "play", "fade_out", "fade_back": the 2D section
+## The 2D section: "" (the runner), "enter" (through the gate, still running
+## along the road to where the level starts), "play" (in the level), "leave"
+## (out of it, running again while the road comes back). See _step_room.
+var _room_phase := ""
 var _room_t := 0.0 ## s into the current room phase
-var _room: PlatformSection
+var _room: PlatformSection ## in the world from the gate until the road is back
+var _room_next: PlatformSection ## the next gate's section, built ahead a little per tick
+var _room_next_level := -1
 var _room_level := 0 ## which of Levels the gate leads to
-var _room_side := 0.0 ## 0 camera behind, 1 camera at the side (eased)
+## 0: the runner's camera and world; 1: the section's, seen from the side.
+## Moves evenly in time; the camera, the two worlds and the light follow it.
+var _room_side := 0.0
 var _room_focus := Vector2.ZERO ## where the side camera looks, smoothed
 var _room_result := ""
+var _room_from := 0.0 ## enter: the run's distance at the gate
+var _room_way := 0.0 ## enter: metres on from there to where the level starts
+var _room_time := 0.6 ## enter: s that takes
+var _room_speed := 0.0 ## enter: the speed at the gate; leave: the speed at the way out
+var _room_cam := Transform3D.IDENTITY ## play: the runner's camera at the hand-over, from the player's feet
+var _room_lead := Vector2.ZERO ## leave: the side camera's focus, from the player's feet
+var _room_hit_due := false ## leave: knocked out with the troll already there, so caught once back on the road
+var _blend_key := Vector4(-1.0, 0.0, 0.0, 0.0) ## what _apply_blend last set
+var _snap := false ## things were moved outright this tick: nothing is drawn between where they were and are
 var pad := TouchPad.new()
 var _env: Environment
 var _chapter := "" ## the chapter this run was built to start in (Chapters)
 var _env_here := "" ## the environment the run is in, as last noted
 var _sun: DirectionalLight3D
-var _env_saved := {}
 var scenery := Scenery.new()
 var _look := {}
 var _room_runes_found := 0 ## runes in this visit, for the summary at the way out
@@ -56,6 +71,8 @@ var _camera_lift := 0.0 ## smoothed height of the surface under the player
 
 func _exit_tree() -> void:
 	Shapes.free_coin_pool()
+	if _room_next != null:
+		_room_next.free() # (built ahead, never in the tree)
 
 
 func _ready() -> void:
@@ -66,6 +83,7 @@ func _ready() -> void:
 	_build_environment()
 	Graphics.apply(get_viewport(), _sun, _env)
 	add_child(track)
+	track.set_dissolving(false)
 	seed_value = DebugPanel.saved.get("seed", randi() % 1000000)
 	DebugPanel.apply_saved(run, track)
 	# The run starts in the chapter chosen on the map (Chapters).
@@ -103,7 +121,9 @@ func _ready() -> void:
 	player.cross = _cross_fork
 	if DisplayServer.get_name() != "headless":
 		add_child(Sound.new())
-		Sound.music("run")
+		# The start menu (and its map, shop, settings) has a song of its own;
+		# straight into a run ("again", a new chapter) it is the run song.
+		Sound.music("run" if Settings.skip_menu else "menu")
 		var updater := Updater.new()
 		updater.game = self
 		add_child(updater)
@@ -211,6 +231,7 @@ func _start_chapter(id: String) -> void:
 
 func _start_run() -> void:
 	menus.hide_all()
+	Sound.music("run")
 	input.clear()
 	state = "running"
 
@@ -275,7 +296,7 @@ func _continue() -> void:
 	if state != "over" or not Settings.spend(run.continue_price()):
 		return
 	run.revive()
-	if _room != null:
+	if _room_phase == "play":
 		_room.revive()
 		_room_result = ""
 	_hit_before = false
@@ -304,10 +325,7 @@ func step(delta: float) -> void:
 		if _countdown_left <= 0.0:
 			state = "running"
 	if run.over or camera_preview or state != "running":
-		if _room != null:
-			_place_room(delta)
-		else:
-			_place(delta)
+		_show(delta)
 		hud.refresh(run, state == "running" or state == "countdown")
 		return
 	if in_room():
@@ -353,10 +371,12 @@ func step(delta: float) -> void:
 	_note_env()
 	_after_hits()
 	next_gate_in = track.update_gates(run.distance, run.speed())
-	_shift_origin()
+	_prepare_room()
+	if not in_room():
+		_shift_origin()
 	# Blinks while the shield after a continue lasts.
 	player.visible = run.shield_left <= 0.0 or fmod(run.shield_left, 0.25) > 0.1
-	_place(delta)
+	_show(delta)
 	hud.refresh(run)
 
 
@@ -414,64 +434,176 @@ func _check_collisions(old_s: float) -> void:
 				Sound.play("treasure" if c.get("value", 1) > 1 else "coin")
 
 
+const GATE_OPENS := 0.25 ## s before the gate
+
 ## Running through a gate's lane enters its 2D section.
 func _check_gates(old_s: float) -> void:
 	for chunk in track.nearby_chunks(run.distance):
 		var gate := chunk.gate
-		if gate.is_empty() or gate.used or old_s >= gate.s or run.distance < gate.s:
+		if gate.is_empty() or gate.used:
+			continue
+		# The way in starts to dissolve just before you reach it, so you are
+		# not hidden inside it as the camera begins to turn.
+		if not gate.has("going") and absf(player.lateral - gate.x) < 1.3 				and gate.s - run.distance < run.speed() * GATE_OPENS:
+			gate["going"] = true
+			TrackArt.fade_tree(gate.node, TrackArt.clock, true)
+		if old_s >= gate.s or run.distance < gate.s:
 			continue
 		gate.used = true
 		gate_times.append(run.time)
 		if absf(player.lateral - gate.x) < 1.3:
-			_room_phase = "fade_in"
-			_room_t = 0.0
-			_room_level = gate.get("level", 0)
-			Sound.play("gate")
+			enter_room(gate.get("level", 0), gate)
 
 
-## Through the gate: a short fade, then the 2D section, the camera swinging
-## round from behind you to the side. At the way out a fade puts you back
-## on the main road, slower for a while.
-func _step_room(delta: float) -> void:
-	_room_t += delta
-	var fade := tuning.gate_fade_time
-	match _room_phase:
-		"fade_in":
-			hud.show_room(clampf(_room_t / fade, 0.0, 1.0))
-			_place(delta)
-			if _room_t >= fade:
-				_open_room()
-		"play":
-			hud.show_room(clampf(1.0 - _room_t / fade, 0.0, 1.0))
-			_play_room(delta, TouchPad.read())
-		"fade_out":
-			hud.show_room(clampf(_room_t / fade, 0.0, 1.0))
-			_play_room(delta, {})
-			if _room_t >= fade:
-				_close_room()
-		"fade_back":
-			hud.show_room(clampf(1.0 - _room_t / fade, 0.0, 1.0))
-			_place(delta)
-			if _room_t >= fade:
-				_room_phase = ""
-				hud.show_room(0.0)
-				run.leave_gate_room()
+## The section behind the next gate on the road is built before you get
+## there, a little per tick (PlatformSection.work), so nothing has to be
+## built as you run through: there is no dark screen to hide it behind.
+const ROOM_WORK_USEC := 1200
+
+func _prepare_room() -> void:
+	var level := -1
+	for chunk in track.chunks:
+		if not chunk.gate.is_empty() and not chunk.gate.used and chunk.gate.s > run.distance:
+			level = chunk.gate.get("level", 0)
+			break
+	if level != _room_next_level:
+		# Another level now, or the gate was passed by: what was built goes.
+		if _room_next != null:
+			Chunk.trash.append(_room_next)
+			_room_next = null
+		_room_next_level = level
+		if level >= 0 and not in_room():
+			_room_next = PlatformSection.new()
+			_room_next.begin(Levels.at(level), tuning, player, true)
+	elif _room_next != null and not _room_next.is_built():
+		_room_next.work(Time.get_ticks_usec() + ROOM_WORK_USEC)
 
 
 func in_room() -> bool:
 	return _room_phase != ""
 
 
-func _open_room() -> void:
-	_room = PlatformSection.new()
+## Into the 2D section `level`, with no cut: the level stands in the world,
+## along the road, its start a little way on from here, and the player runs
+## on to it (slowing to the level's pace) while the camera swings round to
+## the side, the road dissolves and the level appears (_step_room, _show).
+## `gate`: the gate just run through (none: from here, for tests and tools).
+func enter_room(level: int, gate := {}) -> void:
+	if in_room():
+		return
+	_room_level = level
+	if _room_next != null and _room_next_level == level:
+		_room = _room_next
+		_room_next = null
+		_room.finish() # (whole already, unless the gate came up very fast)
+	else:
+		_room = PlatformSection.new()
+		_room.begin(Levels.at(level), tuning, player)
+		_room.finish()
+	_room_next_level = -1
+	# Where the level starts: on from here at the lane's own pace, slowing
+	# evenly to the 2D running speed.
+	var speed := maxf(run.speed(), 1.0)
+	var pace := minf(tuning.pf_run_speed, speed)
+	_room_time = tuning.gate_run_in
+	_room_way = (speed + pace) * 0.5 * _room_time
+	_room_from = run.distance
+	_room_speed = speed
+	var x: float = gate.get("x", player.lateral)
+	var frame := track.frame_at(_room_from + _room_way)
+	var start := _room.pos # the level's start, on its floor
+	var basis := _side_basis(frame)
 	add_child(_room)
-	# The track is hidden meanwhile, so the level can lie over it, at the origin.
-	_room.setup(Levels.at(_room_level), tuning, player)
+	_room.global_transform = Transform3D(basis, frame * Vector3(x, player.floor_y, 0.0) - basis * Vector3(start.x, start.y, 0.0))
+	_snap = true
 	_room_side = 0.0
 	_room_result = ""
-	_room_phase = "play"
+	_room_hit_due = false
+	_room_phase = "enter"
 	_room_t = 0.0
-	track.visible = false
+	_room_focus = _free_focus()
+	track.set_dissolving(true)
+	input.clear()
+	Sound.play("gate")
+	hud.show_title(_room.level.name.to_upper())
+	if not Settings.seen_platform:
+		Settings.seen_platform = true
+		Settings.save()
+		hud.show_hint("Spak: gå, klatre, ned + hopp gjennom planker   •   Hopp: hold for høyere\nØks: hugg og trekk i spaker   •   Skjold: hold for å stoppe angrep forfra", 8.0)
+	Sound.music("barrow" if _room.level.theme == "barrow" else "village")
+
+
+## The section's directions where the road's frame is `frame`: x along the
+## road, y up, z to the right of it (towards the side camera).
+func _side_basis(frame: Transform3D) -> Basis:
+	return Basis(-frame.basis.z, frame.basis.y, frame.basis.x).orthonormalized()
+
+
+## The 2D section, tick by tick. Nothing covers the picture at any time:
+##  - "enter": through the gate, still on the road, running on to where the
+##    level starts; then the section takes the player over where he is.
+##  - "play": the level. The swing of the camera and the change of worlds
+##    (which began at the gate) finish here; then the road is hidden.
+##  - "leave": at the way out the section is moved so that the player
+##    stands in the middle lane of the main road, and he runs on as the
+##    runner, picking up speed to gate_resume_speed, while it all turns back.
+func _step_room(delta: float) -> void:
+	_room_t += delta
+	match _room_phase:
+		"enter":
+			var t := minf(_room_t, _room_time)
+			var pace := minf(tuning.pf_run_speed, _room_speed)
+			run.distance = _room_from + _room_speed * t - (_room_speed - pace) * t * t / (2.0 * _room_time)
+			run.tick(delta, false)
+			track.update(run.distance, run.base_speed())
+			player.step(delta, track.floor_at(run.distance, player.lane))
+			_turn_room(delta, 1.0)
+			if _room_t >= _room_time:
+				_take_over()
+			_show(delta)
+			hud.refresh(run)
+		"play":
+			_turn_room(delta, 1.0)
+			_play_room(delta, TouchPad.read())
+		"leave":
+			var u := clampf(_room_t / tuning.pf_turn, 0.0, 1.0)
+			var slow := tuning.hit_slow_factor if run.slow_left > 0.0 else 1.0
+			var speed := lerpf(_room_speed, run.base_speed() * tuning.gate_resume_speed * slow, u * u)
+			run.distance += speed * delta
+			run.tick(delta, false)
+			track.update(run.distance, run.base_speed())
+			player.step(delta, track.floor_at(run.distance, player.lane))
+			_turn_room(delta, 0.0)
+			if _room_side <= 0.0:
+				_end_room()
+			_show(delta)
+			hud.refresh(run)
+
+
+## Moves the swing on towards the section (1) or the runner (0).
+func _turn_room(delta: float, to: float) -> void:
+	var before := _room_side
+	_room_side = move_toward(_room_side, to, delta / tuning.pf_turn)
+	if _room_side >= 1.0 and before < 1.0:
+		# The road is out of the picture: the level becomes the middle of the
+		# world, as the road is kept (floating origin).
+		_move_world(_room.global_position)
+		_snap = true
+
+
+## The runner hands the player over to the section, where he stands (or
+## is in the air), at the pace he has slowed to.
+func _take_over() -> void:
+	var feet := player.global_transform * Vector3(player.lateral, player.height, 0.0)
+	var at := _room.global_transform.affine_inverse() * feet
+	_room.pos = Vector2(at.x, at.y)
+	_room.vel = Vector2(minf(tuning.pf_run_speed, _room_speed), 0.0)
+	_room.on_floor = player.height <= player.floor_y + 0.05
+	_room.facing = 1
+	# The runner's camera goes on as it was, from the player's feet, for
+	# the rest of the swing.
+	_room_cam = _run_camera
+	_room_cam.origin -= feet
 	troll.visible = false
 	player.drift_lane = 0
 	player.gap_open = false
@@ -479,45 +611,84 @@ func _open_room() -> void:
 	player.set_layout("single")
 	player.reset_pose()
 	input.clear()
-	_apply_theme(_room.look())
-	_room_focus = _room.focus()
-	_place_room(0.0)
-	reset_physics_interpolation()
+	_room.driving = true
+	_room._place_player()
+	_snap = true
+	_room_phase = "play"
+	_room_t = 0.0
 	pad.visible = true
 	input.debug_touch = false
-	hud.show_title(_room.level.name.to_upper())
-	if not Settings.seen_platform:
-		Settings.seen_platform = true
-		Settings.save()
-		hud.show_hint("Spak: gå, klatre, ned + hopp gjennom planker   •   Hopp: hold for høyere\nØks: hugg og trekk i spaker   •   Skjold: hold for å stoppe angrep forfra", 8.0)
-	Sound.music("village")
 
 
-func _close_room() -> void:
+## The way out (or out of hearts): the section is moved, with the player
+## and the camera, so that he stands in the middle lane of the main road
+## where the run is. Nothing changes in the picture: the road is not in it
+## yet. From there he is the runner again.
+func _leave_room(result: String) -> void:
+	_room_result = result
+	hud.show_title(_room_summary(result), 44)
+	Sound.play("gate" if result == "exit" else "crash")
 	Settings.total_runes += _room.runes
 	Settings.save()
-	var knocked_out := _room_result == "dead"
-	_room.queue_free()
-	_room = null
 	pad.visible = false
 	input.debug_touch = true
 	hud.show_platform(-1, 0, 0, 0)
-	_restore_theme()
-	track.visible = true
+	var frame := track.frame_at(run.distance)
+	var floor_y := track.floor_at(run.distance, 0)
+	var under := _room._ground_under()
+	var above := clampf(_room.pos.y - under, 0.0, 4.0) if under > -50.0 else 0.0
+	var basis := _side_basis(frame)
+	# (With the side camera where it is: its focus is kept from the feet.)
+	_room_lead = _room_focus - _room.pos
+	_room.global_transform = Transform3D(basis,
+		frame * Vector3(0.0, floor_y + above, 0.0) - basis * Vector3(_room.pos.x, _room.pos.y, 0.0))
+	_room.driving = false
+	_room_speed = clampf(_room.vel.x, 0.0, tuning.pf_run_speed)
 	player.visible = true
 	player.anim_state = ""
+	player.anim_speed = 1.0
 	player.set_layout("full")
 	player.reset_pose()
+	player.height = floor_y + above
+	player.floor_y = floor_y
+	player.transform = frame
+	# Turned the other way (or on a ladder): he swings round to run.
+	if _room.climbing:
+		player.turn_from(PI * 0.5)
+	elif _room.facing < 0:
+		player.turn_from(PI)
+	player.step(0.0, floor_y)
 	input.clear()
-	_camera_frame = track.frame_at(run.distance)
-	_place(0.0)
-	reset_physics_interpolation()
-	_room_phase = "fade_back"
+	_camera_frame = frame
+	_camera_side = 0.0
+	_camera_lift = floor_y
+	_troll_distance = 12.0
+	_room_phase = "leave"
 	_room_t = 0.0
 	Sound.music("run")
+	_snap = true
 	# Out of hearts: thrown back out to the road, and that counts as a
-	# stumble: the troll is right behind you (or catches you if it already was).
-	if knocked_out:
+	# stumble: the troll is right behind you (or catches you, once you are
+	# back on the road, if it already was).
+	if result == "dead":
+		if run.troll_left > 0.0:
+			_room_hit_due = true
+		else:
+			run.grace_left = 0.0
+			run.hit(false)
+
+
+## The road is back: the section goes, and the run picks up speed again.
+func _end_room() -> void:
+	remove_child(_room)
+	Chunk.trash.append(_room)
+	_room = null
+	_room_phase = ""
+	_room_side = 0.0
+	track.set_dissolving(false)
+	run.leave_gate_room()
+	if _room_hit_due:
+		_room_hit_due = false
 		run.grace_left = 0.0
 		run.hit(false)
 
@@ -526,16 +697,12 @@ func _close_room() -> void:
 ## coins count for the run, and running out of hearts ends it.
 func _play_room(delta: float, pressed: Dictionary) -> void:
 	run.tick(delta, false)
-	var result := _room.step(delta, pressed) if _room_result == "" else ""
+	var result := _room.step(delta, pressed)
 	run.coins += _room.coins
 	_room.coins = 0
-	if result != "" and _room_phase == "play":
-		_room_result = result
-		_room_phase = "fade_out"
-		_room_t = 0.0
-		hud.show_title(_room_summary(result), 44)
-		Sound.play("gate" if result == "exit" else "crash")
-	_place_room(delta)
+	if result != "":
+		_leave_room(result)
+	_show(delta)
 	hud.refresh(run)
 
 
@@ -559,79 +726,148 @@ func _room_summary(result: String) -> String:
 	return text
 
 
-## The camera in the 2D section: it starts behind the player, as in the
-## runner, and swings round to the flat side view, which follows the player
-## and stays inside the level.
-func _place_room(delta: float) -> void:
-	var t := _fit_camera(delta)
+## The picture for this tick: the player, the troll and the runner's
+## camera on the road (_place), or the section's player; and, while a
+## section is in the world, the camera swung by _room_side from the runner's
+## to the flat side view, with the two worlds and the light turned as far
+## (_apply_blend). One motion from the exact camera the runner has, whichever
+## way the phone is held, and back.
+var _run_camera := Transform3D.IDENTITY ## the runner's own camera this tick
+
+func _show(delta: float) -> void:
+	if _room_phase == "play":
+		_fit_camera(delta)
+		var feet := _room.global_transform * Vector3(_room.pos.x, _room.pos.y, 0.0)
+		_run_camera = Transform3D(_room_cam.basis, feet + _room_cam.origin)
+		hud.show_platform(_room.hearts, _room.max_hearts, _room.runes, _room.rune_total())
+	else:
+		_place(delta)
+		_run_camera = camera.global_transform
+	if _room != null:
+		var t := smoothstep(0.0, 1.0, maxf(_upright, 0.0))
+		var s := smoothstep(0.0, 1.0, _room_side)
+		var fov := lerpf(tuning.pf_fov, tuning.pf_fov_upright, t)
+		camera.global_transform = _run_camera.interpolate_with(_side_camera(delta, t), s)
+		camera.size = lerpf(camera.size, 2.0 * camera.near * tan(deg_to_rad(fov * 0.5)), s)
+		camera.frustum_offset = camera.frustum_offset.lerp(Vector2.ZERO, s)
+	_apply_blend()
+	if _snap:
+		_snap = false
+		reset_physics_interpolation()
+
+
+## The flat side view of the section: it follows the player and stays
+## inside the level. On the way out it follows him along the road instead.
+func _side_camera(delta: float, t: float) -> Transform3D:
+	if _room_phase == "leave":
+		var feet := player.global_transform * Vector3(player.lateral, player.height, 0.0)
+		var at := _room.global_transform.affine_inverse() * feet
+		_room_focus = Vector2(at.x, at.y) + _room_lead
+	else:
+		# While it swings round it follows the player, also past the level's
+		# end (he comes in through it); side-on it stays inside the level.
+		var want := _free_focus()
+		want = want.lerp(_focus_in_level(want, t), smoothstep(0.4, 1.0, _room_side))
+		_room_focus = want if delta == 0.0 else _room_focus.lerp(want, 1.0 - exp(-delta / 0.12))
+	return _room.global_transform * Transform3D(Basis(), Vector3(_room_focus.x, _room_focus.y, tuning.pf_camera_distance))
+
+
+## Where the side camera would look to follow the player: a little ahead of
+## him and above his feet (PlatformSection.focus), also while the runner
+## still moves him.
+func _free_focus() -> Vector2:
+	if _room.driving:
+		return _room.focus()
+	var feet := player.global_transform * Vector3(player.lateral, player.height, 0.0)
+	var at := _room.global_transform.affine_inverse() * feet
+	return Vector2(at.x, at.y) + (_room.focus() - _room.pos)
+
+
+## `want` (where the side camera would look) kept so far inside the level
+## that the camera sees none of what lies beyond its ends.
+func _focus_in_level(want: Vector2, t: float) -> Vector2:
 	var level := _room.level
 	var fov := lerpf(tuning.pf_fov, tuning.pf_fov_upright, t)
-	var dist := tuning.pf_camera_distance
-	var half := dist * tan(deg_to_rad(fov * 0.5))
+	var half := tuning.pf_camera_distance * tan(deg_to_rad(fov * 0.5))
 	var size := get_viewport().get_visible_rect().size
 	var aspect := size.x / size.y
 	# The fov is across the short side: the height lying down, the width upright.
 	var half_h := half if aspect >= 1.0 else half / aspect
 	var half_w := half * aspect if aspect >= 1.0 else half
-	var want := _room.focus()
 	want.x = clampf(want.x, half_w, level.width - half_w) if level.width > half_w * 2.0 else level.width * 0.5
 	var top := level.height + 1.0
 	var bottom := -2.5
 	want.y = clampf(want.y, bottom + half_h, top - half_h) if top - bottom > half_h * 2.0 else (top + bottom) * 0.5
-	var weight := 1.0 - exp(-delta / 0.12)
-	_room_focus = want if delta == 0.0 else _room_focus.lerp(want, weight)
-	var side := Transform3D(Basis(), Vector3(_room_focus.x, _room_focus.y, dist))
-	var p := _room.pos
-	var up := lerpf(tuning.camera_up, tuning.portrait_up, t)
-	var back := lerpf(tuning.camera_back, tuning.portrait_back, t)
-	var aim := lerpf(tuning.camera_look_ahead, tuning.portrait_look_ahead, t)
-	var behind := Transform3D(Basis(), Vector3(p.x - back, p.y + up, 0.0)).looking_at(
-		Vector3(p.x + aim, p.y + 0.8, 0.0), Vector3.UP)
-	_room_side = move_toward(_room_side, 1.0, delta / tuning.pf_turn)
-	var s := smoothstep(0.0, 1.0, _room_side)
-	camera.global_transform = _room.global_transform * behind.interpolate_with(side, s)
-	camera.size = lerpf(camera.size, 2.0 * camera.near * tan(deg_to_rad(fov * 0.5)), s)
-	camera.frustum_offset = camera.frustum_offset.lerp(Vector2.ZERO, s)
-	hud.show_platform(_room.hearts, _room.max_hearts, _room.runes, _room.rune_total())
+	return want
 
 
-## The section's sky and light, and back to the runner's afterwards.
-func _apply_theme(look: Dictionary) -> void:
-	_env_saved = {"sky": _env.background_color, "ambient": _env.ambient_light_color,
-		"energy": _env.ambient_light_energy, "sun": _sun.light_energy, "fog": _env.fog_enabled,
-		"mode": _env.background_mode, "fog_color": _env.fog_light_color}
-	_env.background_mode = Environment.BG_COLOR
-	_env.background_color = look.sky
-	_env.fog_light_color = look.sky
-	_env.ambient_light_color = look.ambient
-	_env.ambient_light_energy = look.ambient_energy
-	_env.fog_enabled = false
-	_sun.light_energy = look.sun
-	scenery.visible = false
-
-
-func _restore_theme() -> void:
-	if _env_saved.is_empty():
+## The two worlds and the light, turned as far as the camera (_room_side):
+## the road, what stands on it and the scenery dissolve (the track's shaders'
+## world_gone, Scenery.set_melt) while the level appears on the pixels they
+## leave (the level's shaders' pf_shown), and sky, fog and light go from the
+## runner's to the section's (_apply_env). The far scenery melts into the
+## section's flat sky first, and the level's own backdrop comes after it, so
+## the two paintings are never in the picture together. On the way out the
+## level goes first (the player runs out through its end wall) and the road
+## comes after.
+func _apply_blend() -> void:
+	var p := _room_side if _room != null else 0.0
+	var gone: float
+	var shown: float
+	var light: float
+	var melt: float
+	# The level takes exactly the pixels the road gives up (and gives them
+	# back), so the picture is always whole.
+	if _room_phase == "leave":
+		gone = smoothstep(0.3, 0.92, p)
+		light = smoothstep(0.2, 0.9, p)
+		melt = smoothstep(0.35, 0.8, p)
+	else:
+		melt = smoothstep(0.0, 0.5, p)
+		gone = smoothstep(0.12, 0.8, p)
+		light = smoothstep(0.05, 0.8, p)
+	shown = gone
+	if _room == null:
+		shown = 1.0 # (a level drawn by itself, as the tools do, is all there)
+	var key := Vector4(gone, shown, light, melt)
+	if key == _blend_key:
 		return
-	_env.background_mode = _env_saved.mode
-	_env.background_color = _env_saved.sky
-	_env.fog_light_color = _env_saved.fog_color
-	_env.ambient_light_color = _env_saved.ambient
-	_env.ambient_light_energy = _env_saved.energy
-	_env.fog_enabled = _env_saved.fog
-	_sun.light_energy = _env_saved.sun
-	scenery.visible = true
+	_blend_key = key
+	RenderingServer.global_shader_parameter_set(&"world_gone", gone)
+	RenderingServer.global_shader_parameter_set(&"pf_shown", shown)
+	track.visible = gone < 1.0
+	if gone >= 1.0:
+		troll.visible = false
+	# The names on the signs cannot dissolve: they fade.
+	for label: Label3D in get_tree().get_nodes_in_group(&"track_text"):
+		label.modulate.a = 1.0 - gone
+		label.outline_modulate.a = 1.0 - gone
+	if _room != null:
+		_room.set_shown(shown)
+	else:
+		Flicker.gain = 1.0
+	_apply_env(light, melt)
 
 
 func _shift_origin() -> void:
 	var pos := track.frame_at(run.distance).origin
 	if pos.length() < tuning.origin_shift_distance:
 		return
-	track.shift(pos)
-	scenery.shifted(pos)
-	_camera_frame.origin -= pos
+	_move_world(pos)
 	_place(0.0)
 	reset_physics_interpolation()
+
+
+## Moves everything by -offset (to keep the numbers small): nothing changes
+## in the picture.
+func _move_world(offset: Vector3) -> void:
+	track.shift(offset)
+	scenery.shifted(offset)
+	_camera_frame.origin -= offset
+	if _room != null:
+		_room.position -= offset
+	for node: Node3D in [player, camera, troll, scenery]:
+		node.position -= offset
 
 
 func _place(delta: float) -> void:
@@ -665,7 +901,8 @@ func _place(delta: float) -> void:
 	camera.look_at(_camera_frame * Vector3(
 		side, 0.8 + _camera_lift + rise_ahead * 0.5, -aim))
 
-	var target := 2.8 if run.troll_left > 0.0 or run.over else 12.0
+	# (Through a gate it falls behind: it does not follow you in.)
+	var target := 2.8 if (run.troll_left > 0.0 or run.over) and _room_phase != "enter" else 12.0
 	_troll_distance = move_toward(_troll_distance, target, delta * 14.0)
 	troll.visible = _troll_distance < 11.0
 	_swing_troll(delta)
@@ -753,13 +990,34 @@ func _apply_look(look: Dictionary) -> void:
 		return
 	_look = look
 	scenery.set_look(look)
-	_env.fog_light_color = look.fog
-	_env.fog_depth_begin = look.fog_begin
-	_env.fog_depth_end = look.fog_end
-	_env.ambient_light_color = look.ambient
-	_env.ambient_light_energy = look.ambient_energy
 	_sun.light_color = look.sun
-	_sun.light_energy = look.sun_energy
+	_apply_env(_blend_key.z, _blend_key.w)
+
+
+## The light, fog and sky: the runner's (_look) turned by `amount`, 0 to 1,
+## into the 2D section's (PlatformArt.THEMES), and the scenery melted by
+## `melt` into the section's flat sky. At 1 the fog is off and the sky is
+## one colour, as the section is drawn.
+func _apply_env(amount: float, melt: float) -> void:
+	if _look.is_empty():
+		return
+	var room: Dictionary = _room.look() if _room != null else {}
+	if room.is_empty():
+		amount = 0.0
+		melt = 0.0
+	var sky: Color = room.get("sky", Color.BLACK)
+	_env.fog_light_color = (_look.fog as Color).lerp(sky, amount)
+	# The fog draws back out of sight as the section comes (its paint has its own haze).
+	var away := amount * amount * 3000.0
+	_env.fog_depth_begin = _look.fog_begin + away
+	_env.fog_depth_end = _look.fog_end + away
+	_env.fog_enabled = amount < 1.0
+	_env.ambient_light_color = (_look.ambient as Color).lerp(room.get("ambient", Color.WHITE), amount)
+	_env.ambient_light_energy = lerpf(_look.ambient_energy, room.get("ambient_energy", 1.0), amount)
+	_sun.light_energy = lerpf(_look.sun_energy, room.get("sun", 1.0), amount)
+	_env.background_color = sky
+	_env.background_mode = Environment.BG_COLOR if melt >= 1.0 else Environment.BG_SKY
+	scenery.set_melt(melt, sky)
 
 
 func _build_environment() -> void:

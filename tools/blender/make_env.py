@@ -16,6 +16,7 @@ import math
 import os
 import sys
 
+import bmesh
 import numpy as np
 
 sys.path.insert(0, os.path.dirname(os.path.abspath(__file__)))
@@ -33,22 +34,40 @@ NEEDLE = (0.13, 0.30, 0.27)
 NEEDLE_LIGHT = (0.30, 0.47, 0.30)
 LEAF = (0.22, 0.38, 0.24)
 LEAF_LIGHT = (0.42, 0.55, 0.28)
-STONE = (0.42, 0.44, 0.47)
-STONE_LIGHT = (0.62, 0.61, 0.58)
-STONE_DARK = (0.30, 0.33, 0.38)
+# Warm grey-brown rock (runner_shore_path.jpg), not blue.
+STONE = (0.47, 0.45, 0.42)
+STONE_LIGHT = (0.66, 0.63, 0.57)
+STONE_DARK = (0.33, 0.31, 0.30)
+# Boulders are drawn with TrackArt's stone material: the painted rock of the
+# cliffs times these, which say only where the light falls (0.75 is plain).
+ROCK_TINT = (0.75, 0.74, 0.72)
+ROCK_EDGE = (0.90, 0.88, 0.84)
+ROCK_FOOT = (0.56, 0.57, 0.48)
 BANNER = (0.66, 0.15, 0.11)
 GOLD = (0.98, 0.76, 0.26)
 SUN = unit(V(0.45, 0.35, 0.82))
 
 
-def lathe(m, rings, cols, smooth=True, top=None, bottom=None, away=None):
+def lathe(m, rings, cols, smooth=True, top=None, bottom=None, away=None, uv=None):
     """Skin between rings of points (all the same count), a colour per point.
-    `top`/`bottom`: (point, colour) closing the ends."""
+    `top`/`bottom`: (point, colour) closing the ends. `away`: the point the
+    faces look away from (the middle if not given), or "axis": each face
+    looks away from the z axis at its own height, which is what a tall thin
+    shape needs (seen from one point far below, the faces of an overhang
+    near the top would count as facing inwards and be turned inside out)."""
     n = len(rings[0])
-    mid = sum(sum(r) / n for r in rings) / len(rings) if away is None else V(*away)
+    mid = sum(sum(r) / n for r in rings) / len(rings) if away is None or isinstance(away, str) else V(*away)
     for (ra, ca), (rb, cb) in zip(zip(rings, cols), zip(rings[1:], cols[1:])):
         for k in range(n):
             k2 = (k + 1) % n
+            if away == "axis":
+                # Two triangles, each turned by itself: a quad that is not
+                # flat would otherwise be cut either way by the exporter.
+                for tri, tc in (((ra[k], ra[k2], rb[k]), [ca[k], ca[k2], cb[k]]),
+                                ((ra[k2], rb[k2], rb[k]), [ca[k2], cb[k2], cb[k]])):
+                    z = sum(p[2] for p in tri) / 3.0
+                    m.face(list(tri), tc, uvs=None if uv is None else [uv] * 3, away=(0, 0, z), smooth=smooth)
+                continue
             m.face([ra[k], ra[k2], rb[k2], rb[k]], [ca[k], ca[k2], cb[k2], cb[k]], away=mid, smooth=smooth)
     for end, ring, col in ((top, rings[-1], cols[-1]), (bottom, rings[0], cols[0])):
         if end is None:
@@ -331,38 +350,112 @@ def gallows():
 
 # --- Land: rounder, painted ----------------------------------------------
 
+def boulder(m, centre, size, points=12, bevel=0.07, lumpy=0.22, sink=0.3, turn=None):
+    """A chunky angular boulder (runner_shore_path.jpg, env_forest_uphill.jpg):
+    the hull of a few points, so its faces are big and flat, with the edges
+    chiselled off and painted lighter, as if worn. `size`: half its width,
+    depth and height; `sink`: how much of it lies under z of the centre.
+    Painted by where the light falls, darker and earthy towards the ground it
+    sits in. Flat shaded: every face is its own plane."""
+    sx, sy, sz = size
+    turn = rnd.uniform(0, math.tau) if turn is None else turn
+    ca, sa = math.cos(turn), math.sin(turn)
+    bm = bmesh.new()
+    for i in range(points):
+        while True:
+            d = unit(V(rnd.gauss(0, 1), rnd.gauss(0, 1), rnd.gauss(0, 1)))
+            if d[2] > -0.55:
+                break
+        r = rnd.uniform(1.0 - lumpy, 1.0 + lumpy * 0.4)
+        x, y, z = d[0] * sx * r, d[1] * sy * r, max(d[2], -sink) * sz * r
+        bm.verts.new((x * ca - y * sa, x * sa + y * ca, z))
+    # A flat foot, so it sits in the ground and not on a point.
+    for k in range(5):
+        a = math.tau * k / 5 + turn
+        bm.verts.new((math.cos(a) * sx * 0.8, math.sin(a) * sy * 0.8, -sink * sz))
+    hull = bmesh.ops.convex_hull(bm, input=bm.verts)
+    inside = list({v for v in hull["geom_interior"] + hull["geom_unused"] if isinstance(v, bmesh.types.BMVert)})
+    if inside:
+        bmesh.ops.delete(bm, geom=inside, context="VERTS")
+    bmesh.ops.dissolve_limit(bm, angle_limit=math.radians(16), verts=bm.verts, edges=bm.edges)
+    worn = set()
+    if bevel > 0.0:
+        res = bmesh.ops.bevel(bm, geom=list(bm.edges), offset=bevel, offset_type="OFFSET", segments=1, profile=0.5,
+                              affect="EDGES")
+        worn = set(res["faces"])
+    bm.normal_update()
+    top = max(v.co.z for v in bm.verts)
+    low = -sink * sz
+    for f in bm.faces:
+        n = V(*f.normal)
+        if n[2] < -0.9:
+            continue  # the foot is in the ground
+        base = vary(ROCK_TINT, 0.07)
+        if f in worn:
+            # Worn edges catch the light on top and lie dark below.
+            base = mix(base, ROCK_EDGE, 0.75) if n[2] > -0.1 else mul(base, 0.8)
+        cols = []
+        for v in f.verts:
+            c = painted(base, n, shade=0.8, glow=1.12)
+            # Damp, dark and a little green where it meets the ground.
+            t = 1.0 - min(1.0, max(0.0, (v.co.z - low) / max((top - low) * 0.38, 1e-3)))
+            cols.append(mix(c, mul(ROCK_FOOT, 0.9 + 0.2 * rnd.random()), 0.6 * t * t))
+        m.face([V(*v.co) + V(*centre) for v in f.verts], cols, away=centre)
+    bm.free()
+
+
 def rock():
-    """A rounded boulder about 2 m across with moss on top, the origin under it."""
+    """A boulder about 2 m across with a smaller one leaning on it, the origin
+    under it. Angular and chunky; the stone material paints rock and moss on it."""
     rnd.seed(121)
     m = Mesh()
-    blob(m, (0, 0, 0.45), (1.0, 0.85, 0.95), STONE, STONE_LIGHT, sides=9, bands=4, lumpy=0.13, moss=MOSS, flat=0.5)
-    blob(m, (0.75, 0.3, 0.2), (0.5, 0.45, 0.42), STONE, STONE_LIGHT, sides=6, bands=2, lumpy=0.14, flat=0.5)
+    boulder(m, (-0.05, 0, 0.5), (0.92, 0.8, 0.8), points=12, bevel=0.08, sink=0.55)
+    boulder(m, (0.72, 0.32, 0.22), (0.46, 0.42, 0.36), points=9, bevel=0.05, sink=0.6)
     export("rock", m)
 
 
+def rock_b():
+    """A long low slab of rock with a block on its end, about 2 m; the origin
+    under it."""
+    rnd.seed(133)
+    m = Mesh()
+    boulder(m, (0, 0, 0.3), (0.98, 0.62, 0.5), points=11, bevel=0.07, sink=0.5, turn=0.3)
+    boulder(m, (-0.55, 0.38, 0.42), (0.45, 0.4, 0.55), points=9, bevel=0.05, sink=0.6)
+    boulder(m, (0.6, -0.5, 0.12), (0.3, 0.26, 0.24), points=8, bevel=0.035, sink=0.5)
+    export("rock_b", m)
+
+
 def cairn():
-    """A stack of stones, about 1.3 m tall."""
+    """A stack of flat stones, about 1.3 m tall."""
     rnd.seed(122)
     m = Mesh()
     z = 0.0
     for i, r in enumerate((0.62, 0.5, 0.4, 0.3, 0.2)):
-        h = r * 0.55
-        blob(m, (rnd.uniform(-0.06, 0.06), rnd.uniform(-0.06, 0.06), z + h), (r, r * 0.9, h),
-             vary(STONE, 0.1), STONE_LIGHT, sides=6, bands=2, lumpy=0.1, moss=MOSS if i == 0 else None, flat=0.25)
-        z += h * 1.55
+        h = r * 0.3
+        boulder(m, (rnd.uniform(-0.06, 0.06), rnd.uniform(-0.06, 0.06), z + h), (r, r * 0.88, h), points=10,
+                bevel=0.035, lumpy=0.16, sink=1.0)
+        z += h * 1.75
     export("cairn", m)
+
+
+TURF_UV = (0.1, 0.95)  # TrackArt's stone material: plain colour, not rock (turf)
 
 
 def cliff():
     """A crag with turf on top: the top is level at z = 0 and about 2 m by
-    2 m (-1..1); Godot scales x and y to the ground it needs. 46 m tall,
-    widening towards the water. Rounded rock painted in bands, lighter
-    ledges and dark clefts."""
+    2 m (-1..1); Godot scales x and y to the ground it needs. 60 m tall, so
+    its foot is under the water whatever stands on it, widening downwards.
+    Drawn with TrackArt's stone material (the painted rock of the cliffs by
+    the path), in angular faces: rock painted in bands, lighter ledges and
+    dark clefts; turf (TURF_UV) on top and hanging over the rim.
+
+    It is a closed skin all the way round and every face looks outwards
+    (see lathe, "axis"): no holes to see the sky through."""
     rnd.seed(123)
     m = Mesh()
     sides = 16
     levels = [(0.0, 1.0), (-0.6, 1.06), (-2.2, 1.0), (-6.0, 0.9), (-11.0, 1.0), (-15.0, 1.1), (-24.0, 1.04),
-              (-34.0, 1.3), (-46.0, 1.55)]
+              (-34.0, 1.3), (-46.0, 1.55), (-60.0, 1.75)]
     bulge = [rnd.uniform(0.86, 1.14) for _ in range(sides)]
     rings, cols = [], []
     for li, (z, r) in enumerate(levels):
@@ -376,22 +469,32 @@ def cliff():
                 col.append(vary(mt.TURF if li == 0 else mt.TURF_DARK, 0.08))
             else:
                 ledge = 1.0 if li in (2, 5) else 0.0
-                base = mix(STONE, STONE_LIGHT, 0.35 * ledge + rnd.uniform(0.0, 0.25))
+                base = mix(ROCK_TINT, ROCK_EDGE, 0.5 * ledge + rnd.uniform(0.0, 0.25))
                 if rnd.random() < 0.16:
-                    base = STONE_DARK
-                col.append(painted(vary(base, 0.06), V(math.cos(a), math.sin(a), 0.15 + 0.5 * ledge), shade=0.62,
+                    base = mul(ROCK_TINT, 0.74)
+                col.append(painted(vary(base, 0.06), V(math.cos(a), math.sin(a), 0.15 + 0.5 * ledge), shade=0.7,
                                    glow=1.12))
         rings.append(ring)
         cols.append(col)
-    lathe(m, rings[::-1], cols[::-1], away=(0, 0, -20))
+    # The turf rim, then the rock under it (flat faces: angular).
+    lathe(m, rings[1::-1], cols[1::-1], away="axis", uv=TURF_UV)
+    lathe(m, rings[:0:-1], cols[:0:-1], away="axis", smooth=False)
     inner = [V(p[0] * 0.55 + rnd.uniform(-0.06, 0.06), p[1] * 0.55 + rnd.uniform(-0.06, 0.06), 0.0) for p in rings[0]]
     for k in range(sides):
         k2 = (k + 1) % sides
         m.face([rings[0][k], rings[0][k2], inner[k2], inner[k]],
-               [cols[0][k], cols[0][k2], vary(mt.TURF_LIGHT, 0.08), vary(mt.TURF_LIGHT, 0.08)], away=(0, 0, -5), smooth=True)
-        m.face([inner[k], inner[k2], V(0, 0, 0)], [vary(mt.TURF_LIGHT, 0.08), vary(mt.TURF_LIGHT, 0.08), mt.TURF],
+               [cols[0][k], cols[0][k2], vary(mt.TURF_LIGHT, 0.08), vary(mt.TURF_LIGHT, 0.08)], [TURF_UV] * 4,
                away=(0, 0, -5), smooth=True)
-    m.haze(-8.0, -46.0, 0.6, (0.60, 0.68, 0.76))
+        m.face([inner[k], inner[k2], V(0, 0, 0)], [vary(mt.TURF_LIGHT, 0.08), vary(mt.TURF_LIGHT, 0.08), mt.TURF],
+               [TURF_UV] * 3, away=(0, 0, -5), smooth=True)
+    m.haze(-8.0, -46.0, 0.45, (0.72, 0.78, 0.84))
+    # Checked here, so it cannot come back: every face of the wall looks
+    # away from the axis, every face of the top looks up.
+    for f in m.faces:
+        a, b, c = (np.array(m.verts[i]) for i in f[:3])
+        n = np.cross(b - a, c - a)
+        mid = sum(np.array(m.verts[i]) for i in f) / len(f)
+        assert n[2] > 0 if abs(mid[2]) < 1e-6 else n[0] * mid[0] + n[1] * mid[1] > 0, "cliff: a face looks inwards"
     export("cliff", m)
 
 
@@ -608,13 +711,37 @@ def stump():
     export("stump", m)
 
 
+def shrub(m, name, width, cards=3, spread=0.16, lean=0.12):
+    """A painted bush on crossed cards (docs/references/runner_shore_path.jpg:
+    leafy, twiggy, a broken outline): each card stands a little off the
+    middle and leans outwards, so it has some depth from every side. Dark
+    towards the ground, light on top."""
+    h = width / aspect(name)
+    for k in range(cards):
+        a = math.pi * k / cards + 0.35
+        side = V(math.cos(a), math.sin(a), 0.0) * (width / 2) * rnd.uniform(0.88, 1.0)
+        out = V(-math.sin(a), math.cos(a), 0.0)
+        off = out * spread * (1 if k % 2 else -1) + V(0, 0, -0.04)
+        tip = out * lean * (1 if k % 2 else -1) + V(0, 0, h * rnd.uniform(0.92, 1.0))
+        if k % 2:
+            side = -side  # the painting the other way round
+        card(m, name, off - side, off + side, off + side + tip, off - side + tip, 0.7 - 0.04 * k, top_tone=1.0 - 0.04 * k)
+
+
 def bush():
-    """A low leafy bush, about 1.8 m across."""
+    """A leafy shrub, about 1.9 m across."""
     rnd.seed(129)
     m = Mesh()
-    for c, r in (((0, 0, 0.45), 0.8), ((0.7, 0.25, 0.35), 0.55), ((-0.55, -0.35, 0.3), 0.5), ((0.1, -0.2, 0.95), 0.5)):
-        blob(m, c, (r, r, r * 0.8), LEAF, LEAF_LIGHT, sides=8, bands=3, lumpy=0.16, flat=0.4)
-    export("bush", m)
+    shrub(m, "bush_a", 1.9)
+    export("bush", m, merge=False)
+
+
+def bush_b():
+    """A low twiggy bramble with sparse leaves, about 2 m across."""
+    rnd.seed(134)
+    m = Mesh()
+    shrub(m, "bush_b", 2.0, spread=0.2, lean=0.16)
+    export("bush_b", m, merge=False)
 
 
 def tuft():
@@ -929,6 +1056,6 @@ def brazier():
 if __name__ == "__main__":
     os.makedirs(mt.OUT, exist_ok=True)
     for build in (trestle, trestle_far, trestle_narrow, trestle_top, trestle_crane, pier_bent, pier_narrow,
-                  banner_post, gallows, rock, cairn, cliff, pine, pine_small, pine_far, big_pine, fern, log, stump, bush,
-                  tuft, stage_arms, stage_goods, stage_farm, wheelbarrow, pots, brazier):
+                  banner_post, gallows, rock, rock_b, cairn, cliff, pine, pine_small, pine_far, big_pine, fern, log, stump, bush,
+                  bush_b, tuft, stage_arms, stage_goods, stage_farm, wheelbarrow, pots, brazier):
         build()

@@ -259,6 +259,66 @@ def attack(t, u):
     return p
 
 
+def attack2(t, u):
+    """The second blow of the combo: a rising slash, from low by the left hip up and through.
+    Hits around 0.08-0.2 s, 0.3 s in all."""
+    p = stand()
+    foot(p, "L", fwd=ch(t, (0, 0.14), (0.16, 0.22), (0.3, 0.18)), side=0.03, yaw=6)
+    foot(p, "R", fwd=-0.14, side=0.03, yaw=18, pitch=ch(t, (0, 18), (0.07, 8), (0.18, 34), (0.3, 20)))
+    lean = ch(t, (0, 16), (0.07, 22), (0.18, -10), (0.3, -4))
+    turn = ch(t, (0, 16), (0.07, 28), (0.18, -22), (0.3, -12))  # coiled to his left, unwinds to the right
+    p["hips"] = (compose(rx(lean * 0.4), rz(turn * 0.3)),
+                 (0, -0.08, ch(t, (0, -0.08), (0.07, -0.15), (0.18, -0.01), (0.3, -0.04))))
+    p["spine"] = compose(rx(lean * 0.3), rz(turn * 0.3))
+    p["chest"] = compose(rx(lean * 0.3), rz(turn * 0.4))
+    p["neck"] = rx(-lean * 0.3)
+    p["head"] = compose(rx(-lean * 0.4), rz(-turn * 0.5))
+    p["beard"] = rx(ch(t, (0, -4), (0.08, -16), (0.18, 18), (0.3, 4)))
+    arm(p, "R", down=ch(t, (0, 84), (0.07, 80), (0.18, 70), (0.3, 72)),
+        fwd=ch(t, (0, 48), (0.07, 14), (0.13, 84), (0.18, 138), (0.3, 150)),
+        elbow=ch(t, (0, 22), (0.07, 58), (0.13, 30), (0.18, 10), (0.3, 34)), twist=ch(t, (0, 6), (0.07, 26), (0.18, 0)), fist=90,
+        shrug=ch(t, (0, 4), (0.18, 18), (0.3, 12)),
+        chop=ch(t, (0, 50), (0.07, 74), (0.13, 36), (0.18, -8), (0.3, -18)))
+    arm(p, "L", down=ch(t, (0, 66), (0.08, 60), (0.18, 56)), fwd=ch(t, (0, -22), (0.07, 20), (0.18, -44), (0.3, -30)),
+        elbow=ch(t, (0, 38), (0.18, 48)), fist=60)
+    cape(p, lift=ch(t, (0, 8), (0.08, 14), (0.18, -2), (0.3, 6)), flutter=3, phase=t * 30,
+         sway=ch(t, (0, -2), (0.17, 9), (0.3, 3)))
+    p["shield"] = rz(ch(t, (0, 0), (0.17, 3), (0.3, 0)))
+    return p
+
+
+def attack3(t, u):
+    """The finisher: a short leap and a two-footed overhead smash into the ground.
+    0.16 s wind-up in the air, hits around 0.16-0.3 s, 0.46 s in all."""
+    p = stand()
+    hop = ch(t, (0, 0.0), (0.09, 0.16), (0.2, 0.0))
+    foot(p, "L", fwd=ch(t, (0, 0.18), (0.1, 0.1), (0.2, 0.34), (0.46, 0.28)), side=0.04, yaw=8,
+         up=hop * 1.2, pitch=ch(t, (0, 0), (0.08, 30), (0.2, 0)))
+    foot(p, "R", fwd=ch(t, (0, -0.14), (0.1, -0.02), (0.2, -0.2), (0.46, -0.16)), side=0.04, yaw=18, up=hop,
+         pitch=ch(t, (0, 20), (0.08, 40), (0.2, 26), (0.46, 16)))
+    lean = ch(t, (0, -4), (0.12, -18), (0.22, 36), (0.32, 40), (0.46, 22))
+    turn = ch(t, (0, -12), (0.12, -22), (0.22, 20), (0.46, 12))
+    p["hips"] = (compose(rx(lean * 0.4), rz(turn * 0.3)),
+                 (0, ch(t, (0, -0.08), (0.2, -0.16), (0.46, -0.12)),
+                  ch(t, (0, -0.04), (0.1, 0.12), (0.22, -0.2), (0.3, -0.24), (0.46, -0.12))))
+    p["spine"] = compose(rx(lean * 0.3), rz(turn * 0.3))
+    p["chest"] = compose(rx(lean * 0.3), rz(turn * 0.4))
+    p["neck"] = rx(-lean * 0.3)
+    p["head"] = compose(rx(-lean * 0.4), rz(-turn * 0.5))
+    p["beard"] = rx(ch(t, (0, 4), (0.12, 16), (0.22, -24), (0.34, 8), (0.46, -2)))
+    arm(p, "R", down=84, fwd=ch(t, (0, 150), (0.12, 182), (0.18, 120), (0.23, 46), (0.3, 36), (0.46, 44)),
+        elbow=ch(t, (0, 34), (0.12, 92), (0.18, 40), (0.23, 8), (0.46, 20)), twist=4, fist=90,
+        shrug=ch(t, (0, 12), (0.12, 24), (0.23, 2)),
+        chop=ch(t, (0, -18), (0.12, -26), (0.18, 14), (0.23, 72), (0.46, 54)))
+    # The left hand comes up to the haft for the blow, then flies back for balance.
+    arm(p, "L", down=ch(t, (0, 56), (0.12, 74), (0.23, 64), (0.46, 66)), fwd=ch(t, (0, -30), (0.12, 150), (0.2, 80), (0.26, -40), (0.46, -24)),
+        elbow=ch(t, (0, 48), (0.12, 80), (0.26, 34)), twist=ch(t, (0, 0), (0.12, 20), (0.26, 0)), fist=60)
+    cape(p, lift=ch(t, (0, 6), (0.12, -6), (0.24, 24), (0.46, 8)), flutter=4, phase=t * 30,
+         sway=ch(t, (0, 3), (0.22, -8), (0.46, -2)), spread=ch(t, (0, 0), (0.24, 8), (0.46, 0)))
+    p["shield"] = compose(rx(ch(t, (0, 0), (0.12, -4), (0.24, 5), (0.46, 0))), rz(ch(t, (0, 0), (0.22, -3), (0.46, 0))))
+    return p
+
+
 def hurt(t, u):
     """Knocked back: chest hollowed, head thrown back, arms flung wide."""
     k = ch(t, (0, 0.55), (0.07, 1.0), (0.33, 0.35))
@@ -290,6 +350,8 @@ TEST_POSES = {
     "slide": slide(0, 0),
     "attack0": attack(0.07, 0),
     "attack1": attack(0.17, 0),
+    "attack2": attack2(0.17, 0),
+    "attack3": attack3(0.22, 0),
     "climb": climb(0, 0.25),
 }
 
@@ -303,5 +365,7 @@ ANIMATIONS = {
     "slide": (20, slide),
     "climb": (20, climb),
     "attack": (9, attack),
+    "attack2": (9, attack2),
+    "attack3": (14, attack3),
     "hurt": (10, hurt),
 }

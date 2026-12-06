@@ -25,6 +25,7 @@ var _fall_speed := 0.0 ## > 0 while fast dropping
 var _lane_from := 0.0
 var _lane_t := 1.0
 var _shift_z := 0.0 ## left over along the road after crossing at a fork, fades out
+var _turn := 0.0 ## radians still to turn to face along the road (out of a 2D section), eases out
 var cross := Callable() ## set by the game: steering out past the edge of a fork branch
 var _body: MeshInstance3D
 var _head: MeshInstance3D
@@ -33,6 +34,7 @@ var _anim: AnimationPlayer
 ## Set by the 2D section ("run", "idle", "jump"); empty: the runner picks.
 var _jump_shown := -1.0 ## jump_time when the model was last posed
 var anim_speed := 1.0 ## 0 holds the pose (hanging still on a ladder)
+var anim_rate := 1.0 ## the 2D section's time: 0 in hit-stop, below 1 in slow motion
 const ShieldGuardScript := preload("res://scripts/player/shield_guard.gd")
 var _guard: SkeletonModifier3D
 ## The shield is up (2D sections): brought round from the back in front of the chest.
@@ -48,6 +50,7 @@ var anim_state := "":
 			_play(value)
 		else:
 			guard = false # back in the runner: shield on the back
+			anim_rate = 1.0
 
 
 func setup(game_tuning: GameTuning) -> void:
@@ -79,10 +82,10 @@ func _play(state: String, restart := false) -> void:
 		return
 	if _anim.assigned_animation != state or restart:
 		# Quick into a blow or a hit, softer between the rest.
-		_anim.play(state, 0.05 if state in ["attack", "hurt"] else 0.12)
+		_anim.play(state, 0.05 if state.begins_with("attack") or state == "hurt" else 0.12)
 		if restart:
 			_anim.seek(0.0, true)
-	_anim.speed_scale = anim_speed if state == "climb" else 1.0
+	_anim.speed_scale = (anim_speed if state == "climb" else 1.0) * (anim_rate if anim_state != "" else 1.0)
 
 
 ## True if the model can play `state` (the 2D section then leaves it to the model).
@@ -159,8 +162,15 @@ func place_in_lane(target: int) -> void:
 	_update_visual()
 
 
+## Faces `angle` radians off the road's direction now, and turns to it
+## quickly: out of a 2D section while facing another way.
+func turn_from(angle: float) -> void:
+	_turn = angle
+
+
 ## Standing still in the middle lane, on the ground: into and out of a 2D section.
 func reset_pose() -> void:
+	_turn = 0.0
 	height = 0.0
 	floor_y = 0.0
 	jump_time = -1.0
@@ -186,6 +196,7 @@ func stagger() -> void:
 func step(delta: float, floor_height := 0.0) -> void:
 	floor_y = floor_height
 	_shift_z = move_toward(_shift_z, 0.0, delta * 6.0)
+	_turn = move_toward(_turn, 0.0, delta * PI / 0.25)
 	if _lane_t < 1.0:
 		_lane_t = minf(_lane_t + delta / _move_time, 1.0)
 		lateral = lerpf(_lane_from, lane_x(lane), smoothstep(0.0, 1.0, _lane_t))
@@ -267,7 +278,7 @@ func _update_visual() -> void:
 	_head.position = feet + tilt * Vector3(0.0, h - 0.1, -0.3)
 	if _model != null:
 		# The model faces +Z; the runner runs towards -Z.
-		_model.basis = tilt * Basis(Vector3.UP, PI)
+		_model.basis = tilt * Basis(Vector3.UP, PI + _turn)
 		_model.position = feet
 		var state := anim_state
 		if state == "":

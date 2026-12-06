@@ -93,6 +93,9 @@ var _stubs_gone_at := -1.0 ## fork: when the roads drawn past the branches have 
 var _previews: Array[Node] = [] ## fork: what stands along those roads this time (_preview)
 ## Fully inside this distance a settled chunk counts as close by.
 const NEAR_WITHIN := 108.0
+## Set while the whole track dissolves into a 2D section or out of one
+## (Track.set_dissolving): no chunk is drawn without the fading then.
+static var all_fading := false
 ## Content of chunks that left the road, taken apart a few nodes per tick
 ## (empty_trash): freeing a chunk's worth at once is a hitch.
 static var trash: Array[Node] = []
@@ -600,7 +603,9 @@ func add_village(gate_at: float, lane_width: float, title := "LANDSBY") -> void:
 	var sign_x := side * (lane_width * 1.5 + 1.9)
 	var post := local_frame(1.0).translated_local(Vector3(sign_x, 0.0, 0.0)) \
 			* Transform3D(Basis(Vector3.UP, -side * 0.25), Vector3.ZERO)
-	_attach(Shapes.sized_box(Vector3(0.18, 3.0, 0.18), SIGN_POST, post.translated_local(Vector3(0.0, 1.5, 0.0))))
+	var pole := Shapes.sized_box(Vector3(0.18, 3.0, 0.18), SIGN_POST, post.translated_local(Vector3(0.0, 1.5, 0.0)))
+	Shapes.make_fading(pole)
+	_attach(pole)
 	_add_sign(title, post.translated_local(Vector3(side * 0.35, 2.55, 0.0)), side)
 	# The name on a board over the gate.
 	_add_sign(title, local_frame(gate_at).translated_local(Vector3(lane_x_at(side, lane_width, gate_at), 5.0, 0.15)), 0)
@@ -630,13 +635,18 @@ func _add_sign(text: String, at: Transform3D, point: int) -> void:
 	var width := text_width + 0.5
 	# The board, a darker frame behind it, and the tip.
 	var centre := at.translated_local(Vector3(point * width * 0.5, 0.0, 0.0))
-	_attach(Shapes.sized_box(Vector3(width + 0.08, height + 0.08, 0.08), SIGN_EDGE, centre.translated_local(Vector3(0.0, 0.0, -0.02))))
-	_attach(Shapes.sized_box(Vector3(width, height, 0.1), SIGN_BOARD, centre))
+	var boards: Array[MeshInstance3D] = [
+		Shapes.sized_box(Vector3(width + 0.08, height + 0.08, 0.08), SIGN_EDGE, centre.translated_local(Vector3(0.0, 0.0, -0.02))),
+		Shapes.sized_box(Vector3(width, height, 0.1), SIGN_BOARD, centre)]
 	if point != 0:
 		var tip := height / sqrt(2.0)
-		_attach(Shapes.sized_box(Vector3(tip, tip, 0.1), SIGN_BOARD, centre.translated_local(Vector3(point * width * 0.5, 0.0, 0.0))
+		boards.append(Shapes.sized_box(Vector3(tip, tip, 0.1), SIGN_BOARD, centre.translated_local(Vector3(point * width * 0.5, 0.0, 0.0))
 				* Transform3D(Basis(Vector3.BACK, PI * 0.25), Vector3.ZERO)))
+	for board in boards:
+		Shapes.make_fading(board) # so they dissolve with the track
+		_attach(board)
 	label.transform = centre.translated_local(Vector3(0.0, 0.0, 0.065))
+	label.add_to_group(&"track_text") # faded by the game as the track dissolves (main.gd)
 	_attach(label)
 
 
@@ -723,7 +733,7 @@ func look_after(player_s: float) -> void:
 		_stubs_gone_at = -1.0
 		for way: int in _stubs:
 			_stubs[way].visible = false
-	if not near and start_s + length - player_s < NEAR_WITHIN and TrackArt.clock >= _settled_at and is_built():
+	if not near and not all_fading and start_s + length - player_s < NEAR_WITHIN 			and TrackArt.clock >= _settled_at and is_built():
 		set_near(true)
 
 
@@ -767,7 +777,7 @@ func work(deadline: int) -> bool:
 				TrackArt.fade_tree(node, at)
 				if node.has_meta(&"solid"):
 					_solid.append(node)
-					if near:
+					if near and not all_fading:
 						node.material_override = node.get_meta(&"solid")[1]
 				_content.add_child(node)
 				node.reset_physics_interpolation()
@@ -1234,6 +1244,79 @@ func dress() -> void:
 		_dress_ground()
 	else:
 		later(_dress_deck)
+	_dress_joins()
+
+
+## Where planks meet the land (art.land_before, art.land_after: the
+## environment of the land this chunk begins and ends on, "" where it meets
+## a deck): the end of a deck, a plank crossing, a plank walk in a lane.
+func _dress_joins() -> void:
+	if kind == "fork":
+		return
+	var lw := _lane_width
+	var before: String = art.get("land_before", "")
+	var after: String = art.get("land_after", "")
+	var all: Array = [[-lw * 1.5, lw], [-lw * 0.5, lw], [lw * 0.5, lw]]
+	if not ground or kind == "bridge":
+		if before != "":
+			later(_plank_join.bind(0.0, 1, all, before))
+		if after != "":
+			later(_plank_join.bind(length, -1, all, after))
+		return
+	var out := gap_side()
+	if out != 0:
+		var lane: Array = [[out * lw - lw * 0.5, lw]]
+		if before != "":
+			later(_plank_join.bind(0.0, 1, lane, env))
+		if after != "" and gate.is_empty() and gap_in_from < length:
+			later(_plank_join.bind(length, -1, lane, env))
+	elif kind == "split":
+		var walk: Array = [[lane_x(high_lane, lw) - 1.15, 2.3]]
+		later(_plank_join.bind(HIGH_FROM + 0.3, 1, walk, env, high_lane))
+		later(_plank_join.bind(HIGH_TO - 0.3, -1, walk, env, high_lane))
+
+
+## One end of a run of planks on the land of environment `land`, at offset
+## `at`; the planks lie on from there (`way` 1) or back (-1). `bands`: [left
+## edge, width] of each strip of planks. Not a straight cut: a few more
+## boards lie beyond the end, a different number in each strip, old, askew
+## and sinking into the ground, and the dirt of the path lies over the last
+## boards (GroundArt.spill). Looks only: nothing is taken away, and the
+## loose boards lie no higher than the path they are on.
+func _plank_join(at: float, way: int, bands: Array, land: String, lane := 0) -> void:
+	var rng := _art_rng(roundi(start_s + at) * 3 + way)
+	var boards := TrackArt.Batch.new("plank")
+	boards.range_end = TrackArt.LOD_AT
+	var lift := (func(o: float) -> float: return floor_height(o, lane)) if lane != 0 or kind == "split" else Callable()
+	var strips: Array = []
+	var last := -1
+	for band: Array in bands:
+		var count := rng.randi_range(0, 3)
+		if count == last:
+			count = (count + 1 + rng.randi() % 2) % 4
+		last = count
+		var x: float = band[0] + band[1] * 0.5
+		var d := 0.0
+		for i in count:
+			var pitch := rng.randf_range(0.5, 0.78)
+			var open := rng.randf_range(0.02, 0.05) * (i + 1)
+			var o := at - way * (d + open + pitch * 0.5)
+			d += open + pitch
+			var half: float = band[1] * 0.5 - TrackArt.SEAM * 0.5
+			# Shorter and more askew the further out; the last one tips into the dirt.
+			var left := -half + rng.randf() * 0.22 * (i + 1)
+			var right := half - rng.randf() * 0.22 * (i + 1)
+			var end := i == count - 1
+			TrackArt.loose_plank(boards, rng, TrackArt.surface(local_frame, _const(x), lift, o), left, right,
+					pitch / TrackArt.PLANK_WIDTH, rng.randf_range(-0.035, 0.035) * (i + 1),
+					way * (rng.randf_range(0.07, 0.12) if end else rng.randf_range(0.0, 0.03)),
+					rng.randf_range(0.004, 0.014) + 0.006 * i)
+		var k := bands.find(band)
+		strips.append([band[0], band[0] + band[1], d,
+				2 if bands.size() == 1 else (-1 if k == 0 else (1 if k == bands.size() - 1 else 0))])
+	_attach(boards.node())
+	_attach(GroundArt.spill(local_frame, lift, start_s, Envs.DATA[land], art.get("seed", 0), at, way, strips,
+			rng.randf_range(3.6, 6.0)))
 
 
 func _dress_deck() -> void:
@@ -1379,6 +1462,12 @@ func _dress_ground() -> void:
 		if side == out and out != 0 and d < (40.0 if village else 24.0):
 			return false
 		if spec.dip.is_valid() and spec.dip.call(o) > 0.03:
+			return false
+		# Nothing grows through the boards of a plank crossing.
+		if kind == "bridge" and d < 0.5:
+			return false
+		# Nor through a plank walk that rises from an outer lane.
+		if kind == "split" and high_lane == side and d < 0.4:
 			return false
 		return true
 	var dresser := GroundArt.DressJob.new(spec, clear)

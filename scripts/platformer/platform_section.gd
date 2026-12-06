@@ -35,6 +35,13 @@ var _cool := 0.0 ## s until the axe can swing again
 var _swing := 0 ## counts axe swings, so each hits an enemy once
 var blocking := false ## the shield is up: hits from the front bounce off
 var _clang := 0.0 ## s until the shield can ring (and push you back) again
+var _step := 0.0 ## s until the next footstep sound
+var _steps := 0 ## footsteps so far (varies their pitch)
+var _scrape := 0.0 ## s until a pushed crate scrapes again
+var combat: PfCombat ## the fights: swings, shield, hits, bolts, traps (pf_combat.gd)
+var fx: CombatFx ## their sparks, sweeps and camera shake
+var time_scale := 1.0 ## below 1 in the slow motion after a killing blow
+var block_time := 0.0 ## s the shield has been up
 
 var crates: Array[Dictionary] = [] ## {pos, start, vel_y, node}
 var enemies: Array[PlatformEnemy] = []
@@ -46,9 +53,33 @@ var bolts: Array[Dictionary] = [] ## the volve's rune bolts: {pos, vel, node, li
 var exit_cell := Vector2i.ZERO
 var _axe: Node3D
 var _shadow: Node3D ## the soft shadow under the player's feet
+## Everything that moves or can be taken (crates, enemies, runes, levers,
+## gates, banners): shown once the level is mostly there (set_shown).
+var _things := Node3D.new()
+var _jobs: Array[Callable] = [] ## what is left to build (work)
+var driving := false ## the section moves the player (not while the runner still does, on the way in and out)
 
 
+func _init() -> void:
+	combat = PfCombat.new(self)
+	fx = combat.fx
+	_things.add_child(fx) # with what moves: shown and hidden with the section
+
+
+## Builds the whole section at once. In the tree, it takes the player too.
 func setup(data: Dictionary, game_tuning: GameTuning, runner: Player) -> void:
+	begin(data, game_tuning, runner)
+	finish()
+	if is_inside_tree():
+		driving = true
+		_place_player()
+
+
+## Starts a section that is built a little at a time by work(), outside
+## the tree or in it: before its gate is reached, so that nothing has to be
+## built the moment you run through. `threaded`: its paintings are read
+## from disk on another thread meanwhile.
+func begin(data: Dictionary, game_tuning: GameTuning, runner: Player, threaded := false) -> void:
 	level = PlatformLevel.parse(data)
 	tuning = game_tuning
 	player = runner
@@ -58,51 +89,94 @@ func setup(data: Dictionary, game_tuning: GameTuning, runner: Player) -> void:
 	pos = Vector2(start.x + 0.5, start.y)
 	checkpoint = pos
 	exit_cell = level.first("X")
-	PlatformArt.build_level(self, level)
-	for cell in level.find("C"):
-		var node := PlatformArt.crate()
-		add_child(node)
-		var at := Vector2(cell.x + 0.5, cell.y)
-		crates.append({"pos": at, "start": at, "vel_y": 0.0, "node": node})
+	add_child(_things)
+	for job in PlatformArt.build_jobs(self, level, threaded):
+		_jobs.append(job)
+	var done := func(job: Callable) -> void:
+		_jobs.append(func() -> bool:
+			job.call()
+			return true)
+	done.call(func() -> void:
+		for cell in level.find("C"):
+			var node := PlatformArt.crate()
+			_things.add_child(node)
+			var at := Vector2(cell.x + 0.5, cell.y)
+			crates.append({"pos": at, "start": at, "vel_y": 0.0, "node": node}))
 	for c: String in PlatformEnemy.KINDS:
 		for cell in level.find(c):
-			var kind: String = PlatformEnemy.KINDS[c]
-			var node := EnemyArt.build(kind)
-			node.add_child(PlatformArt.shadow(1.5 if kind == "wolf" else 1.0))
-			add_child(node)
-			# They start off walking away from you.
-			var away := 1 if cell.x >= start.x else -1
-			enemies.append(PlatformEnemy.new(kind, Vector2(cell.x + 0.5, cell.y), away, node))
-	for pair: Array in [["r", "rune"], ["o", "coin"], ["+", "heart"]]:
-		for cell in level.find(pair[0]):
-			var node: Node3D = PlatformArt.rune() if pair[1] == "rune" else (
-				PlatformArt.coin() if pair[1] == "coin" else PlatformArt.heart())
-			node.position = Vector3(cell.x + 0.5, cell.y + 0.5, 0.0)
-			add_child(node)
-			items.append({"pos": Vector2(cell.x + 0.5, cell.y + 0.5), "kind": pair[1], "node": node, "taken": false})
-	for pair: Array in [["p", "G"], ["q", "K"]]:
-		for cell in level.find(pair[0]):
-			var node := PlatformArt.lever()
-			node.position = Vector3(cell.x + 0.5, cell.y, -0.3)
-			add_child(node)
-			levers.append({"cell": cell, "gate": pair[1], "node": node, "pulled": false})
-		gates[pair[1]] = []
-		for cell in level.find(pair[1]):
-			var node := PlatformArt.gate()
-			node.position = Vector3(cell.x + 0.5, cell.y, 0.0)
-			add_child(node)
-			gates[pair[1]].append(node)
-	for cell in level.find("F"):
-		var node := PlatformArt.flag()
-		node.position = Vector3(cell.x + 0.5, cell.y, -0.4)
-		add_child(node)
-		flags.append({"cell": cell, "node": node, "on": false})
-	_axe = PlatformArt.axe()
-	_axe.visible = false
-	add_child(_axe)
-	_shadow = PlatformArt.shadow()
-	add_child(_shadow)
-	_place_player()
+			done.call(func() -> void:
+				var kind: String = PlatformEnemy.KINDS[c]
+				var node := EnemyArt.build(kind)
+				node.add_child(PlatformArt.shadow(1.5 if kind == "wolf" else 1.0))
+				_things.add_child(node)
+				# They start off walking away from you.
+				var away := 1 if cell.x >= start.x else -1
+				enemies.append(PlatformEnemy.new(kind, Vector2(cell.x + 0.5, cell.y), away, node)))
+	done.call(func() -> void:
+		for pair: Array in [["r", "rune"], ["o", "coin"], ["+", "heart"]]:
+			for cell in level.find(pair[0]):
+				var node: Node3D = PlatformArt.rune() if pair[1] == "rune" else (
+					PlatformArt.coin() if pair[1] == "coin" else PlatformArt.heart())
+				node.position = Vector3(cell.x + 0.5, cell.y + 0.5, 0.0)
+				_things.add_child(node)
+				items.append({"pos": Vector2(cell.x + 0.5, cell.y + 0.5), "kind": pair[1], "node": node, "taken": false}))
+	done.call(func() -> void:
+		for pair: Array in [["p", "G"], ["q", "K"]]:
+			for cell in level.find(pair[0]):
+				var node := PlatformArt.lever()
+				node.position = Vector3(cell.x + 0.5, cell.y, -0.3)
+				_things.add_child(node)
+				levers.append({"cell": cell, "gate": pair[1], "node": node, "pulled": false})
+			gates[pair[1]] = []
+			for cell in level.find(pair[1]):
+				var node := PlatformArt.gate()
+				node.position = Vector3(cell.x + 0.5, cell.y, 0.0)
+				_things.add_child(node)
+				gates[pair[1]].append(node)
+		for cell in level.find("F"):
+			var node := PlatformArt.flag()
+			node.position = Vector3(cell.x + 0.5, cell.y, -0.4)
+			_things.add_child(node)
+			flags.append({"cell": cell, "node": node, "on": false})
+		_axe = PlatformArt.axe()
+		_axe.visible = false
+		_things.add_child(_axe)
+		_shadow = PlatformArt.shadow()
+		_shadow.visible = false
+		_things.add_child(_shadow))
+
+
+## Builds until the time (Time.get_ticks_usec) is `deadline`. Returns true
+## once the section is whole.
+func work(deadline: int) -> bool:
+	while not _jobs.is_empty():
+		if not _jobs[0].call():
+			return false # waiting for a painting
+		_jobs.pop_front()
+		if Time.get_ticks_usec() >= deadline:
+			break
+	return _jobs.is_empty()
+
+
+func is_built() -> bool:
+	return _jobs.is_empty()
+
+
+## Builds all that is left, now.
+func finish() -> void:
+	PfBatch.blocking = true
+	while not work(-1):
+		pass
+	PfBatch.blocking = false
+
+
+## How much of the section is in the picture, 0 to 1, as the runner's world
+## turns into it and back: the paint dissolves (the shaders' pf_shown, set
+## by the game), the fires' light on the characters follows, and what
+## moves is there from half way.
+func set_shown(amount: float) -> void:
+	_things.visible = amount > 0.5
+	Flicker.gain = amount
 
 
 ## Background colour and light for the theme, for the game's environment.
@@ -111,11 +185,31 @@ func look() -> Dictionary:
 
 
 ## A rune bolt from the volve's staff, flying straight and slow.
-func cast_bolt(from: Vector2, dir: int) -> void:
-	var node := EnemyArt.bolt()
-	add_child(node)
-	bolts.append({"pos": from, "vel": Vector2(dir * 4.5, 0.0), "node": node, "life": 4.0})
-	Sound.play("gate", 2.0)
+func cast_bolt(from: Vector2, velocity: Vector2) -> void:
+	combat.cast_bolt(from, velocity)
+
+
+## A rune trap on the ground under `where` (the volve's; see PfCombat).
+func lay_trap(where: Vector2) -> void:
+	combat.lay_trap(where)
+
+
+## For the enemies: the player has just begun a swing.
+func swing_started() -> bool:
+	return combat.swing_started()
+
+
+## For the enemies: whether this one may attack now (they take turns).
+func may_attack(enemy: PlatformEnemy) -> bool:
+	return combat.may_attack(enemy)
+
+
+func attack_started(_enemy: PlatformEnemy) -> void:
+	pass
+
+
+func attack_done() -> void:
+	combat.attack_done()
 
 
 func rune_total() -> int:
@@ -133,6 +227,9 @@ func crate_rects(except := -1) -> Array[Rect2]:
 
 ## input: {left, right, up, down, jump (held), jump_pressed, action_pressed}
 func step(dt: float, input: Dictionary) -> String:
+	dt = combat.begin_tick(dt, input)
+	if dt < 0.0:
+		return "" # hit-stop: the fight holds its breath for a few frames
 	_hurt = maxf(_hurt - dt, 0.0)
 	_attack = maxf(_attack - dt, 0.0)
 	_drop = maxf(_drop - dt, 0.0)
@@ -142,19 +239,21 @@ func step(dt: float, input: Dictionary) -> String:
 	if _stun > 0.0:
 		input = {} # knocked back: no control for a moment
 	_clang = maxf(_clang - dt, 0.0)
+	_scrape = maxf(_scrape - dt, 0.0)
 	_buffer = tuning.pf_jump_buffer if input.get("jump_pressed", false) else maxf(_buffer - dt, 0.0)
 	var dir := int(input.get("right", false)) - int(input.get("left", false))
 	# Shield up (not on a ladder, not mid-swing): you keep facing the way you
 	# were and back off slowly, so it stays between you and the danger.
-	blocking = input.get("block", false) and not climbing and _attack <= 0.0
+	blocking = input.get("block", false) and not climbing and _attack <= 0.0 and combat.guard_break <= 0.0
 	if dir != 0 and not blocking:
 		facing = dir
+	combat.step_player(dt)
 	_step_crates(dt)
 	if climbing:
 		_step_climb(dt, input, dir)
 	else:
 		_step_move(dt, input, dir)
-	if input.get("action_pressed", false):
+	if input.get("action_pressed", false) or combat.take_press():
 		_act()
 	var result := _step_world(dt)
 	_look = move_toward(_look, facing * 1.5, dt * 3.0 / 0.4)
@@ -198,6 +297,9 @@ func _step_move(dt: float, input: Dictionary, dir: int) -> void:
 				target = dir * tuning.pf_push_speed
 				var others := crate_rects(i)
 				var moved := level.move(c.pos, CRATE, Vector2(dir * tuning.pf_push_speed, 0.0), dt, others)
+				if _scrape <= 0.0 and absf(moved.pos.x - c.pos.x) > 0.0001:
+					_scrape = 0.45
+					Sound.play("crate_push", 0.92 + 0.06 * (_steps % 3))
 				c.pos = moved.pos
 				extra = crate_rects()
 	vel.x = move_toward(vel.x, target, accel * dt)
@@ -218,9 +320,19 @@ func _step_move(dt: float, input: Dictionary, dir: int) -> void:
 		_cut = true
 	var gravity := tuning.pf_gravity * (tuning.pf_fall_gravity if vel.y < 0.0 else 1.0)
 	vel.y = maxf(vel.y - gravity * dt, -tuning.pf_max_fall)
+	var fall := vel.y
 	var moved := level.move(pos, SIZE, vel, dt, extra, _drop > 0.0)
 	pos = moved.pos
 	vel = moved.vel
+	# Footsteps while running (spaced out, not every tick) and one on landing.
+	if moved.floor and not on_floor and fall < -3.0:
+		_footstep()
+	elif moved.floor and absf(vel.x) > 1.0:
+		_step -= dt
+		if _step <= 0.0:
+			_footstep()
+	else:
+		_step = 0.0
 	on_floor = moved.floor
 	_coyote = tuning.pf_coyote if on_floor else maxf(_coyote - dt, 0.0)
 
@@ -296,13 +408,9 @@ func _act() -> void:
 			PlatformArt.pull(l.node)
 			for g: Node3D in gates[l.gate]:
 				PlatformArt.open(g)
-			Sound.play("gate")
+			Sound.play("lever")
 			return
-	if _attack <= 0.0 and _cool <= 0.0 and not blocking:
-		_attack = tuning.pf_attack_time
-		_cool = tuning.pf_attack_time + 0.15
-		_swing += 1
-		Sound.play("slide")
+	combat.swing()
 
 
 func _box() -> Rect2:
@@ -311,61 +419,11 @@ func _box() -> Rect2:
 
 func _step_world(dt: float) -> String:
 	var me := _box()
-	# Enemies: each behaves its own way (see PlatformEnemy). The axe hits
-	# what is in front of you, once per swing; landing on one stomps it.
-	var reach := tuning.pf_axe_reach
-	var swing := Rect2(pos.x + (0.0 if facing > 0 else -reach), pos.y + 0.3, reach, 1.3)
-	var striking := _attack > 0.0 and _attack < tuning.pf_attack_time - tuning.pf_axe_windup
-	for e in enemies:
-		e.step(dt, self)
-		if not e.harmful():
-			continue
-		var r := e.rect()
-		if striking and e.hit_swing != _swing and swing.intersects(r):
-			e.hit_swing = _swing
-			if e.take_hit(pos.x, false):
-				Sound.play("hit", 1.6)
-			else:
-				Sound.play("hit", 2.4) # clang off the shield
-				vel.x = -facing * 5.0
-				_stun = 0.15
-			continue
-		if me.intersects(r):
-			if vel.y < 0.0 and pos.y > e.pos.y + e.size.y * 0.5:
-				e.take_hit(pos.x, true)
-				Sound.play("hit", 1.6)
-				vel.y = sqrt(2.0 * tuning.pf_gravity * 1.2)
-				_cut = true
-			elif _shielded(e.pos.x):
-				e.shove(pos.x)
-				_bounce()
-			else:
-				_hurt_by(signf(pos.x - e.pos.x))
-		elif me.intersects(e.attack_rect()):
-			if _shielded(e.pos.x):
-				e.shove(pos.x)
-				_bounce()
-			else:
-				_hurt_by(e.dir)
-	# Rune bolts: they hurt, break on walls, and the axe breaks them too.
-	for b in bolts.duplicate():
-		b.pos += b.vel * dt
-		b.life -= dt
-		b.node.position = Vector3(b.pos.x, b.pos.y, 0.0)
-		b.node.rotation.z += dt * 6.0
-		var gone: bool = b.life <= 0.0 or level.solid(floori(b.pos.x), floori(b.pos.y))
-		if not gone and striking and swing.grow(0.2).has_point(b.pos):
-			gone = true
-			Sound.play("hit", 2.0)
-		elif not gone and blocking and signf(b.vel.x) == -facing and me.grow(0.35).has_point(b.pos):
-			gone = true # caught on the shield
-			_bounce()
-		elif not gone and me.grow(0.1).has_point(b.pos):
-			gone = true
-			_hurt_by(signf(b.vel.x))
-		if gone:
-			b.node.queue_free()
-			bolts.erase(b)
+	# Enemies, their bolts and traps, and the axe and shield against them
+	# (see PlatformEnemy and PfCombat).
+	combat.step_enemies(dt, me)
+	combat.step_bolts(dt, me)
+	combat.step_traps(dt, me)
 	# Spikes.
 	for cx in [floori(me.position.x + 0.2), floori(me.end.x - 0.2)]:
 		if level.at(cx, floori(pos.y + 0.2)) == "^":
@@ -390,7 +448,7 @@ func _step_world(dt: float) -> String:
 				Sound.play("treasure")
 			elif item.kind == "heart":
 				hearts = mini(hearts + 1, max_hearts)
-				Sound.play("treasure", 1.3)
+				Sound.play("heart")
 			else:
 				coins += 1
 				Sound.play("coin")
@@ -404,7 +462,7 @@ func _step_world(dt: float) -> String:
 	# Falling out of the level.
 	if pos.y < -4.0:
 		hearts -= 1
-		Sound.play("hit")
+		Sound.play("hurt")
 		pos = checkpoint
 		vel = Vector2.ZERO
 		climbing = false
@@ -427,7 +485,7 @@ func _bounce() -> void:
 		return
 	_clang = 0.3
 	vel.x = -facing * tuning.pf_block_push
-	Sound.play("hit", 2.4)
+	Sound.play("shield_block")
 	Settings.buzz(30)
 
 
@@ -440,8 +498,16 @@ func _hurt_by(from: float) -> void:
 	_cut = true
 	climbing = false
 	vel = Vector2(from * 6.0, 7.0)
-	Sound.play("hit")
+	Sound.play("hurt")
 	Settings.buzz(80)
+	combat.on_hurt()
+
+
+## One footstep, on wood or on grass and earth by the level's theme.
+func _footstep() -> void:
+	_steps += 1
+	_step = 0.3 if absf(vel.x) > 0.7 * tuning.pf_run_speed else 0.4
+	Sound.play("step_grass" if level.theme in ["fjord", "barrow"] else "step_wood", 0.9 + 0.07 * (_steps % 3))
 
 
 ## Back on your feet at the last checkpoint with full hearts (after paying to continue).
@@ -454,6 +520,8 @@ func revive() -> void:
 
 
 func _place_player() -> void:
+	if not driving:
+		return
 	var turn := 0.0 if climbing else -PI / 2.0 * facing
 	player.transform = global_transform * Transform3D(Basis(Vector3.UP, turn), Vector3(pos.x, pos.y, 0.0))
 	player.visible = _hurt <= 0.0 or fmod(_hurt, 0.2) > 0.08
@@ -464,13 +532,14 @@ func _place_player() -> void:
 	_shadow.scale = Vector3(3.2, 1.0, 1.0) * clampf(1.0 - (pos.y - under) * 0.22, 0.35, 1.0)
 	var pace := "run" if absf(vel.x) > 0.5 * tuning.pf_run_speed else "walk"
 	var state := "jump" if not on_floor and not climbing else (pace if absf(vel.x) > 0.5 else "idle")
-	if _stun > 0.0 and _hurt > 0.0:
+	if (_stun > 0.0 and _hurt > 0.0) or combat.guard_break > 0.3:
 		state = "hurt"
 	elif _attack > 0.0:
-		state = "attack"
+		state = combat.swing_anim()
 	elif climbing:
 		state = "climb"
 	player.anim_speed = 0.0 if state == "climb" and absf(vel.y) < 0.1 else 1.0
+	player.anim_rate = time_scale
 	player.anim_state = state
 	player.guard = blocking and state != "hurt"
 	# The model swings its own axe, if it can.

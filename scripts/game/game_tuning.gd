@@ -77,8 +77,8 @@ func speed_share(time: float) -> float:
 @export var gate_interval_min := 180.0
 @export var gate_interval_max := 300.0
 @export var gate_show_ahead := 3.0 ## s; not used since gates got their own road
-@export var gate_clear := 1.5 ## s of empty track before and after a gate
-@export var gate_fade_time := 0.5
+@export var gate_clear := 2.5 ## s of empty track after a gate (you are back on the road a while before you steer again)
+@export var gate_run_in := 0.6 ## s from the gate, still on its road, to where the 2D level starts
 @export var gate_resume_speed := 0.6 ## of normal speed, after the room
 @export var gate_resume_time := 3.0 ## s to ramp back to full speed
 @export_group("")
@@ -108,12 +108,29 @@ func speed_share(time: float) -> float:
 @export var pf_camera_distance := 14.0 ## m from the play plane
 @export var pf_fov := 38.0 ## degrees across the short side, lying down
 @export var pf_fov_upright := 40.0
-@export var pf_turn := 1.0 ## s for the camera to swing round from behind to the side
+## s for the camera to swing round from behind to the side while the road
+## turns into the level, and the same back at the way out.
+@export var pf_turn := 1.2
 @export var pf_fall_gravity := 1.5 ## gravity times this when falling: snappier, less floaty
 @export var pf_axe_windup := 0.08 ## s into a swing before it hits
 @export var pf_axe_reach := 1.1 ## m in front of you
 @export var pf_block_speed := 0.35 ## walking speed times this with the shield up
 @export var pf_block_push := 4.0 ## m/s you slide back when something hits the shield
+@export var pf_combo_window := 0.3 ## s after a swing in which a press still continues the combo
+@export var pf_finisher_time := 0.46 ## s the combo's third swing lasts
+@export var pf_finisher_windup := 0.16 ## s into it before it hits
+@export var pf_finisher_reach := 0.3 ## m further than pf_axe_reach
+@export var pf_parry_window := 0.18 ## s after the shield comes up in which a blow is parried
+@export var pf_parry_rest := 0.2 ## s the shield must have been down for that
+@export var pf_parry_stagger := 1.4 ## s a parried attacker reels, wide open
+@export var pf_guard_break := 0.6 ## s the shield cannot be raised after a shield bash
+@export var pf_hit_stop := 0.07 ## s everything stands still when a hit lands
+@export var pf_hit_stop_heavy := 0.12 ## ... on a heavy hit, a kill, a parry
+@export var pf_kill_slow := 0.25 ## s of slow motion after a killing blow
+@export var pf_kill_slow_scale := 0.4 ## how fast time runs meanwhile
+@export var pf_attack_gap := 0.35 ## s between one enemy's attack and the next one's
+@export var pf_trap_fuse := 0.9 ## s a rune trap glows before it goes off: your warning
+@export var pf_trap_time := 0.3 ## s it burns
 @export var pf_rune_coins := 25 ## coins per rune found, paid at the way out
 @export var pf_all_runes_bonus := 100 ## coins for finding all three
 @export var pf_exit_distance := 200.0 ## m added to the score for finishing a section

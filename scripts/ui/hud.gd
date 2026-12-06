@@ -1,7 +1,7 @@
 class_name Hud
 extends CanvasLayer
 ## In-run display: distance and coins top left, pause top right, the troll
-## warning in the middle, and the fade for the placeholder 2D room.
+## warning in the middle, and the hearts, runes and titles of the 2D sections.
 
 signal pause_pressed
 
@@ -12,7 +12,6 @@ var _coins := Label.new()
 var _fps := Label.new()
 var _pause := Button.new()
 var _warning := PanelContainer.new()
-var _fade := ColorRect.new()
 var _room := Label.new()
 var _countdown := Label.new()
 var _platform := HBoxContainer.new() ## hearts and runes in the 2D sections
@@ -99,11 +98,6 @@ func _ready() -> void:
 	_warning.add_child(warning_text)
 	_root.add_child(_warning)
 
-	_fade.color = Color.BLACK
-	_fade.set_anchors_preset(Control.PRESET_FULL_RECT)
-	_fade.mouse_filter = Control.MOUSE_FILTER_IGNORE
-	_fade.visible = false
-	_root.add_child(_fade)
 	_room.text = ""
 	_room.add_theme_constant_override("outline_size", 16)
 	_room.set_anchors_and_offsets_preset(Control.PRESET_CENTER)
@@ -160,12 +154,6 @@ func refresh(run: RunState, running := true) -> void:
 func show_countdown(left: float) -> void:
 	_countdown.visible = left > 0.0
 	_countdown.text = str(ceili(left))
-
-
-## The fade into and out of a 2D section.
-func show_room(darkness: float) -> void:
-	_fade.visible = darkness > 0.0
-	_fade.color.a = darkness
 
 
 ## Hearts left and runes found in a 2D section; hearts < 0 hides them.

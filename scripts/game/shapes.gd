@@ -53,6 +53,74 @@ static func glow(color: Color, alpha: float) -> StandardMaterial3D:
 	return _glows[key]
 
 
+## The same looks as material(), glow() and a dark outline, for what stands on
+## the track and is built of plain shapes (the way into a 2D section, signs):
+## they dissolve with the track (TrackArt: fading), which the engine's own
+## materials cannot.
+const FADING_SHADER := "
+shader_type spatial;
+render_mode MODES;
+uniform vec4 colour : source_color = vec4(1.0);
+//FADE_UNIFORMS
+void vertex() {
+	//FADE_VERTEX
+}
+void fragment() {
+	PAINT
+}
+"
+static var _fading := {}
+
+
+## `kind`: "lit" (as material()), "glow" (as glow(): the colour's alpha
+## below 1 makes it see-through) or "outline" (drawn inside out, unshaded).
+static func fading(color: Color, kind := "lit") -> ShaderMaterial:
+	var key := [color, kind]
+	if not _fading.has(key):
+		var see_through := kind == "glow" and color.a < 1.0
+		var shader_key := "see_through" if see_through else kind
+		if not _fading.has(shader_key):
+			var modes := "diffuse_toon, specular_disabled"
+			var paint := "//FADE_FRAGMENT
+	ALBEDO = colour.rgb;
+	ROUGHNESS = 1.0;
+	RIM = 0.35;
+	RIM_TINT = 0.6;"
+			if see_through:
+				modes = "unshaded, cull_disabled"
+				paint = "ALBEDO = colour.rgb;
+	ALPHA = colour.a * fade.x;"
+			elif kind != "lit":
+				modes = "unshaded, cull_front" if kind == "outline" else "unshaded"
+				paint = "//FADE_FRAGMENT
+	ALBEDO = colour.rgb;"
+			var shader := Shader.new()
+			shader.code = TrackArt.with_fade(FADING_SHADER.replace("MODES", modes).replace("PAINT", paint))
+			_fading[shader_key] = shader
+		var m := ShaderMaterial.new()
+		m.shader = _fading[shader_key]
+		m.set_shader_parameter("colour", color)
+		_fading[key] = m
+	return _fading[key]
+
+
+## Gives everything under `root` that is drawn with material(), glow() or
+## a plain unshaded outline the version of it that can dissolve (fading()).
+static func make_fading(root: Node) -> void:
+	if root is MeshInstance3D:
+		var node := root as MeshInstance3D
+		var m := node.material_override as StandardMaterial3D
+		if m == null and node.mesh != null and node.mesh.get_surface_count() > 0:
+			m = node.mesh.surface_get_material(0) as StandardMaterial3D
+		if m != null:
+			var kind := "lit"
+			if m.shading_mode == BaseMaterial3D.SHADING_MODE_UNSHADED:
+				kind = "outline" if m.cull_mode == BaseMaterial3D.CULL_FRONT else "glow"
+			node.material_override = fading(m.albedo_color, kind)
+	for child in root.get_children():
+		make_fading(child)
+
+
 ## Like material(), but drawn from both sides (road seen from below).
 static func two_sided(color: Color) -> StandardMaterial3D:
 	if not _two_sided.has(color):
@@ -89,8 +157,11 @@ const RUNE_SHADER := "
 shader_type spatial;
 render_mode unshaded, cull_disabled, depth_draw_never;
 uniform sampler2D runes : source_color, filter_linear_mipmap, repeat_disable;
-// Appears and goes softly, like the track (TrackArt: fading).
+// Appears and goes softly, like the track (TrackArt: fading). fade_set.y
+// is 1 for a rune of a 2D section, which comes and goes with its level.
 global uniform float fade_clock;
+global uniform float world_gone;
+global uniform float pf_shown;
 instance uniform vec4 fade_set : instance_index(0) = vec4(-100.0, 0.0, 0.0, 0.0);
 instance uniform float glyph : instance_index(1) = 0.0;
 varying float shown;
@@ -98,7 +169,7 @@ varying float twinkle;
 varying vec2 spark_uv;
 void vertex() {
 	vec3 at = MODEL_MATRIX[3].xyz;
-	shown = clamp((fade_clock - fade_set.x) / 0.45, 0.0, 1.0);
+	shown = clamp((fade_clock - fade_set.x) / 0.45, 0.0, 1.0) * (fade_set.y > 0.5 ? pf_shown : 1.0 - world_gone);
 	if (fade_set.w > 0.0) {
 		shown *= 1.0 - smoothstep(fade_set.w - 14.0, fade_set.w, distance(at, CAMERA_POSITION_WORLD));
 	}
@@ -152,7 +223,9 @@ static func _rune(size: float, glyph: float) -> MeshInstance3D:
 
 ## A rune of any size (see RUNE_COUNT and RUNE_STONE), for the 2D sections. Not pooled.
 static func rune_card(size: float, glyph: float) -> MeshInstance3D:
-	return _rune(size, glyph)
+	var node := _rune(size, glyph)
+	node.set_instance_shader_parameter(&"fade_set", Vector4(TrackArt.NEVER, 1.0, 0.0, RUNE_RANGE * size))
+	return node
 
 
 ## A coin (a gold rune), reused from a pool when one is free.
