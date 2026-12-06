@@ -18,7 +18,7 @@ var gates_entered := 0
 var shield_left := 0.0 ## after continuing: nothing can hit you or make you fall
 var continues := 0 ## bought in this run
 var coins_recorded := 0 ## coins of this run already added to the total
-var extra_distance := 0.0 ## m run in the 2D village, off the track
+var extra_distance := 0.0 ## m earned in the 2D sections, off the track
 
 
 func _init(game_tuning: GameTuning) -> void:
@@ -44,8 +44,11 @@ func step(delta: float) -> void:
 
 
 ## Everything but moving along the track (the 2D village has its own road).
-func tick(delta: float) -> void:
-	time += delta
+## advance_time false: in a 2D section, where the run's clock (and so its
+## speed and difficulty) waits, but timers like the troll's still run.
+func tick(delta: float, advance_time := true) -> void:
+	if advance_time:
+		time += delta
 	slow_left = maxf(slow_left - delta, 0.0)
 	troll_left = maxf(troll_left - delta, 0.0)
 	grace_left = maxf(grace_left - delta, 0.0)
@@ -53,14 +56,14 @@ func tick(delta: float) -> void:
 	shield_left = maxf(shield_left - delta, 0.0)
 
 
-## Distance for the score: the track and the village roads together.
+## Distance for the score: the track and the 2D sections together.
 func total_distance() -> int:
 	return int(distance + extra_distance)
 
 
 ## Coins it costs to continue now: doubles with each continue in this run.
 func continue_price() -> int:
-	return roundi(tuning.continue_price * pow(tuning.continue_price_growth, continues))
+	return roundi(tuning.continue_price * pow(tuning.continue_price_growth, continues) * (1.0 - Settings.discount()))
 
 
 ## Caught, but paid to run on: the troll falls back and you get a shield.

@@ -9,8 +9,8 @@ extends RefCounted
 ##   =  plank: jump up through it, stand on it, down + jump drops through
 ##   H  ladder (its top can be stood on)     |  hanging rope
 ##   ^  spikes                               C  crate you can push
-##   w  wolf (e works too)   v  vette   V  rival viking   d  draug   (see PlatformEnemy)
-##   r  rune    o  coin
+##   w  wolf (e works too)   v  vette   V  rival viking   d  draug   m  volve (see PlatformEnemy)
+##   r  rune    o  coin    +  heart
 ##   F  checkpoint                           S  start   X  way out
 ##   p  lever that opens every G gate        q  lever that opens every K gate
 ##   G K  gates: solid until their lever is pulled
@@ -148,6 +148,12 @@ func move(pos: Vector2, size: Vector2, vel: Vector2, dt: float, extra: Array[Rec
 		for cx in range(left, right + 1):
 			if solid(cx, cy) and head > cy:
 				ny = cy - size.y
+				result.ceiling = true
+				result.vel.y = 0.0
+		for r in extra:
+			var was_below := pos.y + size.y <= r.position.y + 0.05
+			if was_below and ny + size.y > r.position.y and nx + half > r.position.x and nx - half < r.end.x:
+				ny = r.position.y - size.y
 				result.ceiling = true
 				result.vel.y = 0.0
 	result.pos = Vector2(nx, ny)

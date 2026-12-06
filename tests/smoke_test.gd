@@ -30,10 +30,10 @@ func _run() -> void:
 	_check(worst_pos < 540.0, "floating origin, max %.0f m from origin" % worst_pos)
 	_check(game.track.chunks.size() <= 9, "chunk count stays bounded")
 	var times: Array[float] = game.gate_times
-	_check(times.size() >= 2 and times[0] > 165.0 and times[0] < 200.0, "first gate at about 3 min (%s)" % [times])
+	_check(times.size() >= 4 and times[0] > 50.0 and times[0] < 80.0, "first gate at about 1 min (%s)" % [times])
 	for i in range(1, times.size()):
 		var between := times[i] - times[i - 1]
-		_check(between > 170.0 and between < 315.0, "gates 3-5 min apart (%.0f s)" % between)
+		_check(between > 80.0 and between < 170.0, "gates 1.5-2.5 min apart (%.0f s)" % between)
 	game.free()
 
 	game = _new_game()
@@ -67,10 +67,12 @@ func _run() -> void:
 	_check(game.state == "paused" and game.run.distance == paused_at and game.menus.screen == "pause",
 		"pause stops the run and shows the pause menu")
 	game.resume()
-	for i in 30:
+	game.step(DT)
+	_check(game.state == "countdown" and game.run.distance == paused_at, "resume counts down 3-2-1 first")
+	for i in int(60 * (game.tuning.continue_countdown + 0.5)):
 		game.step(DT)
 	_check(game.state == "running" and game.run.distance > paused_at and game.menus.screen == "",
-		"resume carries on")
+		"then the run carries on")
 	game.free()
 
 	# Caught, then paying to run on.
@@ -343,6 +345,7 @@ func _test_track_types() -> void:
 
 	_test_gap()
 	_test_platformer()
+	_test_swipes()
 	_check(Updater.is_newer("v0.6.10", "0.6.9") and not Updater.is_newer("v0.6.8", "0.6.8")
 		and not Updater.is_newer("v0.5.20", "0.6.1") and Updater.is_newer("v1.0", "0.9.9"),
 		"update check compares versions as numbers")
@@ -607,7 +610,7 @@ func _test_gate(enter: bool) -> void:
 			"through the gate: 2D room, then %.0f%% speed" % (slow * 100.0))
 		_check(game.player.lane == 0 and absf(game.player.lateral) < 0.01,
 			"back from the room in the middle lane (lane %d)" % game.player.lane)
-		_check(level == gate.level and game.track.gates_built >= 1,
+		_check(level == gate.level and game.run.extra_distance >= game.tuning.pf_exit_distance,
 			"the gate leads to its level (%s)" % Levels.at(level).name)
 		_check(side_view and track_hidden and game.track.visible and not game.pad.visible,
 			"the camera swings round to the side in the 2D section; the track waits, hidden")
@@ -683,11 +686,13 @@ func _test_platformer() -> void:
 	pf.step(DT, {})
 	_check(pf.hearts == tu.pf_hearts - 1, "walking into an enemy costs a heart")
 	pf.pos = Vector2(e.pos.x - 1.2, 1.0)
+	pf.vel = Vector2.ZERO
 	pf.facing = 1
 	pf._hurt = 0.0
 	pf._stun = 0.0
 	pf.step(DT, {"action_pressed": true})
-	pf.step(DT, {})
+	for i in 8:
+		pf.step(DT, {})
 	_check(not e.alive, "the axe beats an enemy in front")
 	pf.queue_free()
 
@@ -737,6 +742,29 @@ func _test_platformer() -> void:
 	_check(top - hold_y < 1.6, "jumping off a ladder is a small hop (%.2f m)" % (top - hold_y))
 	pf.queue_free()
 
+	# A rope: hanging on it holds steady, and you cannot climb past its top.
+	var rope := """
+		..#....
+		...|...
+		...|...
+		...|...
+		.S.|...
+		...|...
+		#######
+	"""
+	pf = make.call(rope)
+	pf.pos = Vector2(3.5, 1.0)
+	pf.climbing = true
+	var flips := 0
+	var was := true
+	for i in 150:
+		pf.step(DT, {"up": true})
+		if pf.climbing != was:
+			flips += 1
+		was = pf.climbing
+	_check(flips == 0 and pf.pos.y + 1.2 < 6.0 and pf.pos.y > 3.5, "climbs a rope to its top and hangs there (%.1f m)" % pf.pos.y)
+	pf.queue_free()
+
 	_test_enemies(make, tu)
 
 	for data: Dictionary in Levels.ALL:
@@ -753,15 +781,62 @@ func _test_platformer() -> void:
 	for i in 60:
 		game.step(DT)
 	_check(game._room != null and game.pad.visible and not game.track.visible, "into the 2D section")
+	var level_before := Settings.next_level
 	game._room.hearts = 1
 	game._room.pos.y = -10.0
-	game.step(DT)
-	game.step(DT)
-	_check(game.run.over and game.state == "over", "losing the last heart ends the run")
-	Settings.total_coins = 1000
-	game._continue()
-	_check(game._room.hearts == tu.pf_hearts and game.state == "countdown", "continuing revives you in the section")
+	for i in 90:
+		game.step(DT)
+	_check(not game.in_room() and not game.run.over and game.run.troll_left > 0.0 and Settings.next_level == level_before,
+		"out of hearts: thrown back to the road with the troll behind you")
 	game.free()
+
+	# Finishing a section pays for its runes and moves on to the next level.
+	game = _new_game("straight")
+	game._room_level = 0
+	game._room_phase = "fade_in"
+	game._room_t = 0.0
+	for i in 40:
+		game.step(DT)
+	var room: PlatformSection = game._room
+	room.runes = 3
+	var coins_before: int = game.run.coins
+	var time_before: float = game.run.time
+	room.pos = Vector2(room.exit_cell.x + 0.5, room.exit_cell.y)
+	for i in 90:
+		game.step(DT)
+	var paid: int = game.run.coins - coins_before
+	_check(paid == 3 * tu.pf_rune_coins + tu.pf_all_runes_bonus and game.run.extra_distance == tu.pf_exit_distance
+		and Settings.next_level == level_before + 1, "all three runes: %d coins, +%d m, next level" % [paid, game.run.extra_distance])
+	_check(game.run.time - time_before < 0.6, "the run's clock waits in the section (%.1f s)" % (game.run.time - time_before))
+	game.free()
+	Settings.next_level = 0
+
+
+## Swipes from any finger, and a swipe that keeps going counts again.
+func _test_swipes() -> void:
+	var layer := InputLayer.new()
+	root.add_child(layer)
+	var got: Array[String] = []
+	var touch := func(finger: int, at: Vector2, down: bool) -> void:
+		var e := InputEventScreenTouch.new()
+		e.index = finger
+		e.position = at
+		e.pressed = down
+		layer._unhandled_input(e)
+	var drag := func(finger: int, at: Vector2) -> void:
+		var e := InputEventScreenDrag.new()
+		e.index = finger
+		e.position = at
+		layer._unhandled_input(e)
+	touch.call(0, Vector2(100, 600), true) # a thumb resting on the screen
+	touch.call(1, Vector2(900, 400), true)
+	drag.call(1, Vector2(1000, 400))
+	drag.call(1, Vector2(1000, 300))
+	layer.process_buffer(DT, func(action: String) -> bool:
+		got.append(action)
+		return true)
+	_check(got == ["right", "jump"], "a second finger swipes, and swipes chain (%s)" % [got])
+	layer.free()
 
 
 ## Each enemy kind behaves its own way.
@@ -811,8 +886,11 @@ func _test_enemies(make: Callable, tu: GameTuning) -> void:
 	pf.facing = 1
 	pf.step(DT, {})
 	_check(viking.state == "chase", "the viking comes for you")
-	pf.pos = Vector2(viking.pos.x - 1.75, 1.0)
+	pf.pos = Vector2(viking.pos.x - 1.48, 1.0)
 	pf.step(DT, {"action_pressed": true})
+	for i in 6:
+		pf.pos = Vector2(viking.pos.x - 1.48, 1.0)
+		pf.step(DT, {})
 	_check(viking.hp == 2, "his shield blocks the axe from the front")
 	var swung := false
 	var hearts := pf.hearts
@@ -827,7 +905,28 @@ func _test_enemies(make: Callable, tu: GameTuning) -> void:
 	pf._attack = 0.0
 	pf._stun = 0.0
 	pf.step(DT, {"action_pressed": true})
+	for i in 8:
+		pf.step(DT, {})
 	_check(viking.hp == 1 and viking.alive, "after his swing he is open: one hit, one to go")
+	pf.queue_free()
+	# Volve: her staff glows, she casts a bolt that hurts; close by she blinks away.
+	pair = put.call("volve", 14.5, -1)
+	pf = pair[0]
+	var volve: PlatformEnemy = pair[1]
+	pf.pos = Vector2(8.5, 1.0)
+	var charged := false
+	var cast := false
+	hearts = pf.hearts
+	for i in 150:
+		pf.step(DT, {})
+		charged = charged or volve.state == "charge"
+		cast = cast or not pf.bolts.is_empty()
+	_check(charged and cast and pf.hearts < hearts, "the volve charges her staff and casts a bolt that hurts")
+	var from: float = volve.pos.x
+	pf.pos = Vector2(volve.pos.x - 1.5, 1.0)
+	volve._blink_wait = 0.0
+	pf.step(DT, {})
+	_check(absf(volve.pos.x - from) > 3.0, "come close and she blinks away (%.1f m)" % absf(volve.pos.x - from))
 	pf.queue_free()
 	# Draug: two hits make a heap of bones, and it gets up again.
 	pair = put.call("draug", 10.5, 1)

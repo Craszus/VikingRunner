@@ -109,3 +109,9 @@ func speed_share(time: float) -> float:
 @export var pf_fov := 38.0 ## degrees across the short side, lying down
 @export var pf_fov_upright := 40.0
 @export var pf_turn := 1.0 ## s for the camera to swing round from behind to the side
+@export var pf_fall_gravity := 1.5 ## gravity times this when falling: snappier, less floaty
+@export var pf_axe_windup := 0.08 ## s into a swing before it hits
+@export var pf_axe_reach := 1.1 ## m in front of you
+@export var pf_rune_coins := 25 ## coins per rune found, paid at the way out
+@export var pf_all_runes_bonus := 100 ## coins for finding all three
+@export var pf_exit_distance := 200.0 ## m added to the score for finishing a section

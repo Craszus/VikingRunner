@@ -32,7 +32,7 @@ var layouts := {} ## chunk kind -> Array of ChunkLayout
 var run_time := 0.0 ## set by the game every tick, to time layouts and gates
 var next_gate_time := 0.0
 var gate_s := -INF ## s of the latest gate
-var gates_built := 0 ## each gate leads to the next of Levels
+var gates_built := 0
 var _player_s := 0.0
 var _last_row_s := -INF
 var _pool := {}
@@ -514,8 +514,10 @@ func _shape_detour(chunk: Chunk) -> void:
 	var side := chunk.gap_side()
 	for i in 14:
 		chunk.add_coin(DETOUR_OUT_TO - 8.0 + i * 1.3, side, tuning.lane_width)
-	chunk.add_gate(DETOUR_GATE, side, tuning.lane_width, gates_built)
-	chunk.add_village(DETOUR_GATE, tuning.lane_width, Levels.at(gates_built).name.to_upper())
+	# Every gate leads to the level you are up to, until it is finished.
+	var level := Settings.next_level
+	chunk.add_gate(DETOUR_GATE, side, tuning.lane_width, level)
+	chunk.add_village(DETOUR_GATE, tuning.lane_width, Levels.at(level).name.to_upper())
 	gates_built += 1
 	gate_s = chunk.start_s + DETOUR_GATE
 

@@ -11,6 +11,15 @@ static var show_fps := false
 static var best_distance := 0
 static var total_coins := 0
 static var total_runes := 0 ## runes found in the 2D sections, all runs
+static var next_level := 0 ## the 2D level the next gate leads to; on to the next once finished
+static var seen_platform := false ## the controls hint shows the first time only
+static var shield_level := 0 ## upgrade: a shield at the start of every run
+static var discount_level := 0 ## upgrade: continuing costs less
+const SHIELD_PRICES := [300, 900, 2000]
+const SHIELD_SECONDS := [0.0, 4.0, 8.0, 12.0]
+const DISCOUNT_PRICES := [500, 1500]
+const DISCOUNT_SHARE := [0.0, 0.25, 0.5]
+const RUNES_PER_HEART := 9 ## every 9 runes found: one more heart in the 2D sections (2 at most)
 static var skip_menu := false ## "Spill igjen" goes straight into a new run
 static var _loaded := false
 static var persist := true ## tests turn this off, so they never touch the saved file
@@ -30,6 +39,10 @@ static func load_all() -> void:
 		best_distance = file.get_value("records", "best_distance", best_distance)
 		total_coins = file.get_value("records", "total_coins", total_coins)
 		total_runes = file.get_value("records", "total_runes", total_runes)
+		next_level = file.get_value("records", "next_level", next_level)
+		seen_platform = file.get_value("records", "seen_platform", seen_platform)
+		shield_level = file.get_value("upgrades", "shield", shield_level)
+		discount_level = file.get_value("upgrades", "discount", discount_level)
 	apply()
 
 
@@ -46,6 +59,10 @@ static func save() -> void:
 	file.set_value("records", "best_distance", best_distance)
 	file.set_value("records", "total_coins", total_coins)
 	file.set_value("records", "total_runes", total_runes)
+	file.set_value("records", "next_level", next_level)
+	file.set_value("records", "seen_platform", seen_platform)
+	file.set_value("upgrades", "shield", shield_level)
+	file.set_value("upgrades", "discount", discount_level)
 	file.save(FILE)
 	apply()
 
@@ -56,6 +73,18 @@ static func apply() -> void:
 		var bus := AudioServer.get_bus_index(pair[0])
 		AudioServer.set_bus_mute(bus, pair[1] <= 0.0)
 		AudioServer.set_bus_volume_db(bus, linear_to_db(maxf(pair[1], 0.001)))
+
+
+static func start_shield() -> float:
+	return SHIELD_SECONDS[clampi(shield_level, 0, 3)]
+
+
+static func discount() -> float:
+	return DISCOUNT_SHARE[clampi(discount_level, 0, 2)]
+
+
+static func bonus_hearts() -> int:
+	return mini(2, total_runes / RUNES_PER_HEART)
 
 
 ## Pays from the saved coins. False (and nothing paid) if there are too few.

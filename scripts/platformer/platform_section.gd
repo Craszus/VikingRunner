@@ -18,6 +18,8 @@ var facing := 1
 var on_floor := false
 var climbing := false
 var hearts := 3
+var max_hearts := 3 ## more with runes found (Settings.bonus_hearts)
+var _look := 1.5 ## how far ahead the camera looks, eased when you turn
 var runes := 0 ## taken in this visit
 var coins := 0 ## taken since the game last asked (it adds them to the run)
 var checkpoint := Vector2.ZERO
@@ -38,6 +40,7 @@ var items: Array[Dictionary] = [] ## {pos, kind: "rune"/"coin", node, taken}
 var levers: Array[Dictionary] = [] ## {cell, gate: "G"/"K", node, pulled}
 var flags: Array[Dictionary] = [] ## {cell, node, on}
 var gates := {} ## "G"/"K": Array of nodes
+var bolts: Array[Dictionary] = [] ## the volve's rune bolts: {pos, vel, node, life}
 var exit_cell := Vector2i.ZERO
 var _axe: Node3D
 
@@ -46,7 +49,8 @@ func setup(data: Dictionary, game_tuning: GameTuning, runner: Player) -> void:
 	level = PlatformLevel.parse(data)
 	tuning = game_tuning
 	player = runner
-	hearts = tuning.pf_hearts
+	max_hearts = tuning.pf_hearts + Settings.bonus_hearts()
+	hearts = max_hearts
 	var start := level.first("S")
 	pos = Vector2(start.x + 0.5, start.y)
 	checkpoint = pos
@@ -65,13 +69,13 @@ func setup(data: Dictionary, game_tuning: GameTuning, runner: Player) -> void:
 			# They start off walking away from you.
 			var away := 1 if cell.x >= start.x else -1
 			enemies.append(PlatformEnemy.new(kind, Vector2(cell.x + 0.5, cell.y), away, node))
-	for c: String in ["r", "o"]:
-		for cell in level.find(c):
-			var node := PlatformArt.rune() if c == "r" else PlatformArt.coin()
+	for pair: Array in [["r", "rune"], ["o", "coin"], ["+", "heart"]]:
+		for cell in level.find(pair[0]):
+			var node: Node3D = PlatformArt.rune() if pair[1] == "rune" else (
+				PlatformArt.coin() if pair[1] == "coin" else PlatformArt.heart())
 			node.position = Vector3(cell.x + 0.5, cell.y + 0.5, 0.0)
 			add_child(node)
-			items.append({"pos": Vector2(cell.x + 0.5, cell.y + 0.5), "kind": "rune" if c == "r" else "coin",
-				"node": node, "taken": false})
+			items.append({"pos": Vector2(cell.x + 0.5, cell.y + 0.5), "kind": pair[1], "node": node, "taken": false})
 	for pair: Array in [["p", "G"], ["q", "K"]]:
 		for cell in level.find(pair[0]):
 			var node := PlatformArt.lever()
@@ -98,6 +102,18 @@ func setup(data: Dictionary, game_tuning: GameTuning, runner: Player) -> void:
 ## Background colour and light for the theme, for the game's environment.
 func look() -> Dictionary:
 	return PlatformArt.THEMES[level.theme]
+
+
+## A rune bolt from the volve's staff, flying straight and slow.
+func cast_bolt(from: Vector2, dir: int) -> void:
+	var node := EnemyArt.bolt()
+	add_child(node)
+	bolts.append({"pos": from, "vel": Vector2(dir * 4.5, 0.0), "node": node, "life": 4.0})
+	Sound.play("gate", 2.0)
+
+
+func rune_total() -> int:
+	return items.filter(func(i: Dictionary) -> bool: return i.kind == "rune").size()
 
 
 func crate_rects(except := -1) -> Array[Rect2]:
@@ -131,6 +147,7 @@ func step(dt: float, input: Dictionary) -> String:
 	if input.get("action_pressed", false):
 		_act()
 	var result := _step_world(dt)
+	_look = move_toward(_look, facing * 1.5, dt * 3.0 / 0.4)
 	_place_player()
 	return result
 
@@ -189,7 +206,8 @@ func _step_move(dt: float, input: Dictionary, dir: int) -> void:
 	if not input.get("jump", false) and vel.y > jump_speed * tuning.pf_jump_cut and not _cut:
 		vel.y = jump_speed * tuning.pf_jump_cut
 		_cut = true
-	vel.y = maxf(vel.y - tuning.pf_gravity * dt, -tuning.pf_max_fall)
+	var gravity := tuning.pf_gravity * (tuning.pf_fall_gravity if vel.y < 0.0 else 1.0)
+	vel.y = maxf(vel.y - gravity * dt, -tuning.pf_max_fall)
 	var moved := level.move(pos, SIZE, vel, dt, extra, _drop > 0.0)
 	pos = moved.pos
 	vel = moved.vel
@@ -285,13 +303,15 @@ func _step_world(dt: float) -> String:
 	var me := _box()
 	# Enemies: each behaves its own way (see PlatformEnemy). The axe hits
 	# what is in front of you, once per swing; landing on one stomps it.
-	var swing := Rect2(pos.x + (0.0 if facing > 0 else -1.4), pos.y + 0.3, 1.4, 1.3)
+	var reach := tuning.pf_axe_reach
+	var swing := Rect2(pos.x + (0.0 if facing > 0 else -reach), pos.y + 0.3, reach, 1.3)
+	var striking := _attack > 0.0 and _attack < tuning.pf_attack_time - tuning.pf_axe_windup
 	for e in enemies:
 		e.step(dt, self)
 		if not e.harmful():
 			continue
 		var r := e.rect()
-		if _attack > 0.0 and e.hit_swing != _swing and swing.intersects(r):
+		if striking and e.hit_swing != _swing and swing.intersects(r):
 			e.hit_swing = _swing
 			if e.take_hit(pos.x, false):
 				Sound.play("hit", 1.6)
@@ -310,6 +330,22 @@ func _step_world(dt: float) -> String:
 				_hurt_by(signf(pos.x - e.pos.x))
 		elif me.intersects(e.attack_rect()):
 			_hurt_by(e.dir)
+	# Rune bolts: they hurt, break on walls, and the axe breaks them too.
+	for b in bolts.duplicate():
+		b.pos += b.vel * dt
+		b.life -= dt
+		b.node.position = Vector3(b.pos.x, b.pos.y, 0.0)
+		b.node.rotation.z += dt * 6.0
+		var gone: bool = b.life <= 0.0 or level.solid(floori(b.pos.x), floori(b.pos.y))
+		if not gone and striking and swing.grow(0.2).has_point(b.pos):
+			gone = true
+			Sound.play("hit", 2.0)
+		elif not gone and me.grow(0.1).has_point(b.pos):
+			gone = true
+			_hurt_by(signf(b.vel.x))
+		if gone:
+			b.node.queue_free()
+			bolts.erase(b)
 	# Spikes.
 	for cx in [floori(me.position.x + 0.2), floori(me.end.x - 0.2)]:
 		if level.at(cx, floori(pos.y + 0.2)) == "^":
@@ -332,6 +368,9 @@ func _step_world(dt: float) -> String:
 			if item.kind == "rune":
 				runes += 1
 				Sound.play("treasure")
+			elif item.kind == "heart":
+				hearts = mini(hearts + 1, max_hearts)
+				Sound.play("treasure", 1.3)
 			else:
 				coins += 1
 				Sound.play("coin")
@@ -372,7 +411,7 @@ func _hurt_by(from: float) -> void:
 
 ## Back on your feet at the last checkpoint with full hearts (after paying to continue).
 func revive() -> void:
-	hearts = tuning.pf_hearts
+	hearts = max_hearts
 	pos = checkpoint
 	vel = Vector2.ZERO
 	climbing = false
@@ -392,4 +431,4 @@ func _place_player() -> void:
 
 ## Where the camera should look (on the play plane).
 func focus() -> Vector2:
-	return pos + Vector2(facing * 1.5, 1.2)
+	return pos + Vector2(_look, 1.2)

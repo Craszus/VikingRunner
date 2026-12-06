@@ -16,14 +16,13 @@ const KEYS := {
 var debug_touch := true ## three fingers open the debug panel (off in the 2D sections, where you use three)
 var buffer_time := 0.15
 var _queue: Array[Dictionary] = []
-var _touch_start := Vector2.ZERO
-var _touch_active := false
-var _fingers := {}
+var _fingers := {} ## finger index -> where its swipe started (null once used up)
 
 
 func clear() -> void:
 	_queue.clear()
-	_touch_active = false
+	for f in _fingers:
+		_fingers[f] = null
 
 
 func press(action: String) -> void:
@@ -53,29 +52,27 @@ func _unhandled_input(event: InputEvent) -> void:
 		elif KEYS.has(event.physical_keycode):
 			press(KEYS[event.physical_keycode])
 	elif event is InputEventScreenTouch:
+		# Every finger swipes on its own; a swipe that keeps going (left,
+		# then up) counts again from where the last one was recognised.
 		if event.pressed:
-			_fingers[event.index] = true
+			_fingers[event.index] = event.position
 			if _fingers.size() == 3 and debug_touch:
 				debug_requested.emit()
 		else:
+			_swipe(event.index, event.position, SWIPE_MIN)
 			_fingers.erase(event.index)
-		if event.index != 0:
-			return
-		if event.pressed:
-			_touch_start = event.position
-			_touch_active = true
-		else:
-			_swipe(event.position, SWIPE_MIN)
-			_touch_active = false
-	elif event is InputEventScreenDrag and event.index == 0:
-		_swipe(event.position, SWIPE_EARLY)
+	elif event is InputEventScreenDrag:
+		_swipe(event.index, event.position, SWIPE_EARLY)
 
 
-func _swipe(position: Vector2, minimum: float) -> void:
-	var d := position - _touch_start
-	if not _touch_active or d.length() < minimum * Settings.swipe:
+func _swipe(finger: int, position: Vector2, minimum: float) -> void:
+	var start: Variant = _fingers.get(finger)
+	if start == null:
 		return
-	_touch_active = false
+	var d: Vector2 = position - start
+	if d.length() < minimum * Settings.swipe:
+		return
+	_fingers[finger] = position
 	if absf(d.x) > absf(d.y):
 		press("right" if d.x > 0.0 else "left")
 	else:

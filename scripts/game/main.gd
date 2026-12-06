@@ -35,6 +35,7 @@ var pad := TouchPad.new()
 var _env: Environment
 var _sun: DirectionalLight3D
 var _env_saved := {}
+var _room_runes_found := 0 ## runes in this visit, for the summary at the way out
 var _camera_frame := Transform3D.IDENTITY
 var _troll_distance := 12.0
 var _troll_lateral := 0.0
@@ -110,6 +111,7 @@ func _ready() -> void:
 		state = "menu"
 		menus.show_start()
 	Settings.skip_menu = false
+	run.shield_left = Settings.start_shield()
 	debug_panel.setup(self)
 	add_child(debug_panel)
 	_warm_up_shaders()
@@ -131,7 +133,7 @@ func _warm_up_shaders() -> void:
 	for kind: String in kinds:
 		warm.add_child(ObstacleTypes.build(kind))
 	for node: Node3D in [PlatformArt.crate(), EnemyArt.build("wolf"), EnemyArt.build("vette"),
-			EnemyArt.build("viking"), EnemyArt.build("draug"), PlatformArt.rune(), PlatformArt.lever(),
+			EnemyArt.build("viking"), EnemyArt.build("draug"), EnemyArt.build("volve"), EnemyArt.bolt(), PlatformArt.rune(), PlatformArt.lever(),
 			PlatformArt.flag(), PlatformArt.gate(), PlatformArt.axe(), PlatformArt.entrance("longhouse"),
 			PlatformArt.entrance("mound"), PlatformArt.entrance("portal")]:
 		warm.add_child(node)
@@ -165,10 +167,13 @@ func pause() -> void:
 	menus.show_pause()
 
 
+## Back from pause with a 3-2-1, so you are ready when it moves again.
 func resume() -> void:
 	menus.hide_all()
 	input.clear()
-	state = "running"
+	_countdown_left = tuning.continue_countdown
+	state = "countdown"
+	Sound.play("count")
 
 
 ## Leaving the app (home button, a call) pauses the run.
@@ -415,12 +420,17 @@ func _open_room() -> void:
 	pad.visible = true
 	input.debug_touch = false
 	hud.show_title(_room.level.name.to_upper())
+	if not Settings.seen_platform:
+		Settings.seen_platform = true
+		Settings.save()
+		hud.show_hint("Piler: gå og klatre   •   Hopp: hold for høyere\nØks: hugg fiender og trekk i spaker   •   Ned + hopp: gjennom planker", 7.0)
 	Sound.music("village")
 
 
 func _close_room() -> void:
 	Settings.total_runes += _room.runes
 	Settings.save()
+	var knocked_out := _room_result == "dead"
 	_room.queue_free()
 	_room = null
 	pad.visible = false
@@ -438,25 +448,48 @@ func _close_room() -> void:
 	_room_phase = "fade_back"
 	_room_t = 0.0
 	Sound.music("run")
+	# Out of hearts: thrown back out to the road, and that counts as a
+	# stumble: the troll is right behind you (or catches you if it already was).
+	if knocked_out:
+		run.grace_left = 0.0
+		run.hit(false)
 
 
 ## One tick in the 2D section. The run's timers go on (not its distance),
 ## coins count for the run, and running out of hearts ends it.
 func _play_room(delta: float, pressed: Dictionary) -> void:
-	run.tick(delta)
+	run.tick(delta, false)
 	var result := _room.step(delta, pressed) if _room_result == "" else ""
 	run.coins += _room.coins
 	_room.coins = 0
-	if result == "exit" and _room_phase == "play":
+	if result != "" and _room_phase == "play":
 		_room_result = result
 		_room_phase = "fade_out"
 		_room_t = 0.0
-		Sound.play("gate")
-	elif result == "dead":
-		_room_result = result
-		run.over = true
+		hud.show_title(_room_summary(result), 44)
+		Sound.play("gate" if result == "exit" else "crash")
 	_place_room(delta)
 	hud.refresh(run)
+
+
+## At the way out: runes found pay coins (more for all three), the section
+## adds to the distance, and the next gate leads on to the next level.
+## Knocked out: nothing but the runes already found.
+func _room_summary(result: String) -> String:
+	var total := _room.rune_total()
+	if result != "exit":
+		return "SLÅTT UT!\nTrollet er rett bak deg"
+	var coins := _room.runes * tuning.pf_rune_coins
+	if _room.runes == total:
+		coins += tuning.pf_all_runes_bonus
+	run.coins += coins
+	run.extra_distance += tuning.pf_exit_distance
+	Settings.next_level += 1
+	var text := "%s KLART!\nRuner %d/%d   +%d mynter   +%d m" % [_room.level.name.to_upper(),
+		_room.runes, total, coins, roundi(tuning.pf_exit_distance)]
+	if _room.runes < total:
+		text += "\n%d rune%s ble liggende igjen" % [total - _room.runes, "" if total - _room.runes == 1 else "r"]
+	return text
 
 
 ## The camera in the 2D section: it starts behind the player, as in the
@@ -492,8 +525,7 @@ func _place_room(delta: float) -> void:
 	camera.global_transform = _room.global_transform * behind.interpolate_with(side, s)
 	camera.size = lerpf(camera.size, 2.0 * camera.near * tan(deg_to_rad(fov * 0.5)), s)
 	camera.frustum_offset = camera.frustum_offset.lerp(Vector2.ZERO, s)
-	hud.show_platform(_room.hearts, tuning.pf_hearts, _room.runes, _room.items.filter(
-		func(i: Dictionary) -> bool: return i.kind == "rune").size())
+	hud.show_platform(_room.hearts, _room.max_hearts, _room.runes, _room.rune_total())
 
 
 ## The section's sky and light, and back to the runner's afterwards.

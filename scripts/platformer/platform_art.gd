@@ -394,6 +394,21 @@ static func rune() -> Node3D:
 	return root
 
 
+## A red heart: one more heart when you are short of them.
+static func heart() -> Node3D:
+	var root := Node3D.new()
+	var red := Color(0.9, 0.15, 0.15)
+	for x: float in [-0.12, 0.12]:
+		var lobe := Shapes.cylinder(0.15, 0.12, red)
+		lobe.rotation.x = PI / 2.0
+		lobe.position = Vector3(x, 0.08, 0.0)
+		root.add_child(lobe)
+	var tip := box(Vector3(0.3, 0.3, 0.12), red, Vector3(0.0, -0.04, 0.0))
+	tip.rotation.z = PI / 4.0
+	root.add_child(tip)
+	return root
+
+
 static func coin() -> Node3D:
 	var node := Shapes.cylinder(0.3, 0.08, Shapes.COIN)
 	node.rotation.x = PI / 2.0

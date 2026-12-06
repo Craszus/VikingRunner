@@ -8,11 +8,17 @@ extends RefCounted
 ##           just after; two hits
 ##   draug   shambles slowly; beaten, it falls to a heap of bones and gets
 ##           up again after a while; two hits
+##   volve   the seeress keeps her distance: her staff glows, then she casts
+##           a slow rune bolt at you (the axe can break it); come too close
+##           and she blinks away; two hits
 
-const KINDS := {"e": "wolf", "w": "wolf", "v": "vette", "V": "viking", "d": "draug"}
-const SIZES := {"wolf": Vector2(1.2, 0.8), "vette": Vector2(0.55, 0.95), "viking": Vector2(0.8, 1.7), "draug": Vector2(0.8, 1.6)}
-const HEALTH := {"wolf": 1, "vette": 1, "viking": 2, "draug": 2}
-const WALK := {"wolf": 2.2, "vette": 2.6, "viking": 1.1, "draug": 0.7}
+const KINDS := {"e": "wolf", "w": "wolf", "v": "vette", "V": "viking", "d": "draug", "m": "volve"}
+const SIZES := {"wolf": Vector2(1.2, 0.8), "vette": Vector2(0.55, 0.95), "viking": Vector2(0.8, 1.7),
+	"draug": Vector2(0.8, 1.6), "volve": Vector2(0.7, 1.6)}
+const HEALTH := {"wolf": 1, "vette": 1, "viking": 2, "draug": 2, "volve": 2}
+const WALK := {"wolf": 2.2, "vette": 2.6, "viking": 1.1, "draug": 0.7, "volve": 0.5}
+const CHARGE := 0.7 ## s her staff glows before she casts: your warning
+const BLINK := 4.0 ## m she blinks away when you come close
 const LUNGE_SPEED := 7.5
 const WINDUP := 0.55 ## s the viking holds his axe up before the swing: your warning
 const BONES_TIME := 4.0
@@ -35,6 +41,8 @@ var _flash := 0.0
 var _knock := 0.0
 var _legs: Array[Node3D] = []
 var _arm: Node3D
+var _crystal: Node3D
+var _blink_wait := 0.0
 
 
 func _init(enemy_kind: String, at: Vector2, facing: int, model: Node3D) -> void:
@@ -49,6 +57,7 @@ func _init(enemy_kind: String, at: Vector2, facing: int, model: Node3D) -> void:
 		if leg != null:
 			_legs.append(leg)
 	_arm = model.find_child("Arm", true, false)
+	_crystal = model.find_child("Crystal", true, false)
 	_animate(0.0)
 
 
@@ -98,6 +107,7 @@ func take_hit(from_x: float, stomp: bool) -> bool:
 func step(dt: float, s: PlatformSection) -> void:
 	_flash = maxf(_flash - dt, 0.0)
 	_knock = maxf(_knock - dt, 0.0)
+	_blink_wait = maxf(_blink_wait - dt, 0.0)
 	timer = maxf(timer - dt, 0.0)
 	if not alive:
 		squash += dt
@@ -116,6 +126,8 @@ func step(dt: float, s: PlatformSection) -> void:
 			want = _viking(to_player, near)
 		"draug":
 			want = _draug()
+		"volve":
+			want = _volve(s, to_player, near)
 	if _knock <= 0.0:
 		vel.x = want
 	vel.y = maxf(vel.y - s.tuning.pf_gravity * dt, -s.tuning.pf_max_fall)
@@ -200,7 +212,7 @@ func _viking(to_player: Vector2, near: bool) -> float:
 			if near and absf(to_player.x) < 6.0:
 				dir = 1 if to_player.x > 0.0 else -1
 				state = "chase"
-				if absf(to_player.x) < 1.7:
+				if absf(to_player.x) < 1.4:
 					state = "windup"
 					timer = WINDUP
 					return 0.0
@@ -239,6 +251,40 @@ func _draug() -> float:
 	return dir * WALK.draug * (0.5 + 0.5 * absf(sin(_phase)))
 
 
+func _volve(s: PlatformSection, to_player: Vector2, near: bool) -> float:
+	var close := absf(to_player.y) < 3.0 and absf(to_player.x) < 9.0
+	if close and absf(to_player.x) > 0.1:
+		dir = 1 if to_player.x > 0.0 else -1
+	# Too close: away in a flash, if there is ground to land on.
+	if near and absf(to_player.x) < 2.0 and _blink_wait <= 0.0 and on_floor:
+		for away: float in [-dir * BLINK, dir * BLINK]:
+			var x := pos.x + away
+			if _ground_at(s.level, x, pos.y) and not s.level.solid(floori(x), floori(pos.y + 1.0)):
+				pos.x = x
+				_blink_wait = 3.0
+				state = "rest"
+				timer = 0.8
+				_flash = 0.3
+				Sound.play("gate", 1.6)
+				return 0.0
+	match state:
+		"charge":
+			if timer <= 0.0:
+				s.cast_bolt(pos + Vector2(dir * 0.6, 1.3), dir)
+				state = "rest"
+				timer = 1.6
+			return 0.0
+		"rest":
+			if timer <= 0.0:
+				state = "walk"
+			return 0.0
+	if close:
+		state = "charge"
+		timer = CHARGE
+		return 0.0
+	return dir * WALK.volve
+
+
 func _animate(dt: float) -> void:
 	var moving := absf(vel.x) > 0.1 and on_floor
 	_phase += dt * (absf(vel.x) * 4.0 + 1.5)
@@ -264,6 +310,9 @@ func _animate(dt: float) -> void:
 	node.rotation.z = tilt * dir
 	node.position = Vector3(pos.x, pos.y, 0.0)
 	node.visible = _flash <= 0.0 or fmod(_flash, 0.1) > 0.05
+	if _crystal != null:
+		var glow := 1.0 + (0.6 * (1.0 - timer / CHARGE) if state == "charge" else 0.1 * sin(_phase * 2.0))
+		_crystal.scale = Vector3.ONE * glow
 	if _arm != null:
 		var target := 0.4 + 0.15 * sin(_phase)
 		if state == "windup":

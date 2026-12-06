@@ -67,12 +67,61 @@ func show_start() -> void:
 	_gap(10)
 	var best := UiTheme.label("Rekord: %d m     Mynter: %d" % [Settings.best_distance, Settings.total_coins], 28)
 	_list.add_child(best)
+	_list.add_child(UiTheme.label(_rune_text(), 24, Color(0.35, 0.95, 1.0)))
 	_gap(10)
 	_list.add_child(UiTheme.button("SPILL", func() -> void: play_pressed.emit(), true))
+	_list.add_child(UiTheme.button("Oppgraderinger", func() -> void: show_shop(show_start)))
 	_list.add_child(UiTheme.button("Innstillinger", func() -> void: show_settings(show_start)))
 	_offer_update()
 	_gap(4)
 	_list.add_child(UiTheme.label("Sveip for å bytte fil, hoppe og skli", 22, UiTheme.DIM))
+
+
+## Runes found, and what they give: a heart more in the 2D sections per 9.
+static func _rune_text() -> String:
+	var text := "Runer: %d" % Settings.total_runes
+	if Settings.bonus_hearts() < 2:
+		var next := (Settings.bonus_hearts() + 1) * Settings.RUNES_PER_HEART
+		text += "  (%d gir et ekstra hjerte)" % next
+	else:
+		text += "  (+2 hjerter)"
+	return text
+
+
+## Upgrades bought with saved coins.
+func show_shop(back: Callable) -> void:
+	_open("shop", 0.5)
+	_list.add_child(UiTheme.title("OPPGRADERINGER", 52))
+	_list.add_child(UiTheme.label("Mynter: %d" % Settings.total_coins, 30, UiTheme.GOLD))
+	_gap(6)
+	_upgrade("Startskjold", "Skjold de første %d s av hvert løp",
+		Settings.shield_level, Settings.SHIELD_PRICES,
+		func(level: int) -> String: return "%d" % Settings.SHIELD_SECONDS[level],
+		func() -> void: Settings.shield_level += 1, back)
+	_upgrade("Billigere fortsett", "Fortsett koster %s mindre",
+		Settings.discount_level, Settings.DISCOUNT_PRICES,
+		func(level: int) -> String: return "%d %%" % roundi(Settings.DISCOUNT_SHARE[level] * 100.0),
+		func() -> void: Settings.discount_level += 1, back)
+	_gap(6)
+	_list.add_child(UiTheme.button("TILBAKE", func() -> void: back.call(), true))
+
+
+func _upgrade(name: String, what: String, level: int, prices: Array, amount: Callable, buy: Callable, back: Callable) -> void:
+	var maxed := level >= prices.size()
+	var shown := level if maxed else level + 1
+	_list.add_child(UiTheme.label("%s  (%d/%d)" % [name, level, prices.size()], 30))
+	_list.add_child(UiTheme.label(what % amount.call(shown), 22, UiTheme.DIM))
+	if maxed:
+		_list.add_child(UiTheme.label("Fullt oppgradert", 24, UiTheme.GOLD))
+		return
+	var price: int = prices[level]
+	var b := UiTheme.button("Kjøp for %d mynter" % price, func() -> void:
+		if Settings.spend(price):
+			buy.call()
+			Settings.save()
+			show_shop(back))
+	b.disabled = Settings.total_coins < price
+	_list.add_child(b)
 
 
 func _offer_update() -> void:

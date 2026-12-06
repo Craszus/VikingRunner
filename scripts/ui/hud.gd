@@ -18,6 +18,7 @@ var _countdown := Label.new()
 var _platform := HBoxContainer.new() ## hearts and runes in the 2D sections
 var _hearts: Array[TextureRect] = []
 var _runes := Label.new()
+var _hint := Label.new()
 
 
 func _ready() -> void:
@@ -105,6 +106,15 @@ func _ready() -> void:
 	_room.visible = false
 	_root.add_child(_room)
 
+	_hint.set_anchors_and_offsets_preset(Control.PRESET_CENTER_BOTTOM, Control.PRESET_MODE_MINSIZE, 330)
+	_hint.grow_horizontal = Control.GROW_DIRECTION_BOTH
+	_hint.grow_vertical = Control.GROW_DIRECTION_BEGIN
+	_hint.horizontal_alignment = HORIZONTAL_ALIGNMENT_CENTER
+	_hint.add_theme_font_size_override("font_size", 28)
+	_hint.add_theme_constant_override("outline_size", 12)
+	_hint.visible = false
+	_root.add_child(_hint)
+
 	_countdown.set_anchors_and_offsets_preset(Control.PRESET_CENTER)
 	_countdown.grow_horizontal = Control.GROW_DIRECTION_BOTH
 	_countdown.grow_vertical = Control.GROW_DIRECTION_BOTH
@@ -148,8 +158,22 @@ func show_platform(hearts: int, max_hearts: int, runes: int, rune_total: int) ->
 	_runes.text = "%d/%d" % [runes, rune_total]
 
 
-## The name of a 2D section, shown big for a moment as you enter it.
-func show_title(text: String) -> void:
+## A line of help low on the screen for a while.
+func show_hint(text: String, seconds: float) -> void:
+	_hint.text = text
+	_hint.visible = true
+	_hint.modulate.a = 1.0
+	var tween := create_tween()
+	tween.tween_interval(seconds)
+	tween.tween_property(_hint, "modulate:a", 0.0, 0.5)
+	tween.tween_callback(func() -> void: _hint.visible = false)
+
+
+## The name of a 2D section, shown big for a moment as you enter it (and
+## what you got as you leave).
+func show_title(text: String, size := 56) -> void:
+	_room.add_theme_font_size_override("font_size", size)
+	_room.horizontal_alignment = HORIZONTAL_ALIGNMENT_CENTER
 	_room.text = text
 	_room.visible = true
 	_room.modulate.a = 1.0

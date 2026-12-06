@@ -13,6 +13,8 @@ static func build(kind: String) -> Node3D:
 			return _warrior(false)
 		"draug":
 			return _warrior(true)
+		"volve":
+			return _volve()
 	return _wolf()
 
 
@@ -234,6 +236,90 @@ static func _warrior(draug: bool) -> Node3D:
 	arm.add_child(_box(Vector3(0.26, 0.24, 0.04), Color(0.72, 0.74, 0.78), Vector3(0.12, -0.98, 0.0)))
 	arm.rotation.z = 0.4
 	upper.add_child(arm)
+	return root
+
+
+## The seeress: long dark robe, a fur mantle, a pale old face with silver
+## braids, a gold headdress with little wings, bead necklaces, and a twisted
+## staff with a glowing rune crystal (named Crystal, it swells as she casts).
+static func _volve() -> Node3D:
+	var root := Node3D.new()
+	var robe := Color(0.3, 0.24, 0.18)
+	var fur := Color(0.42, 0.44, 0.36)
+	var skin := Color(0.82, 0.72, 0.64)
+	var silver := Color(0.82, 0.82, 0.84)
+	var gold := Color(0.78, 0.6, 0.28)
+	var teal := Color(0.3, 0.95, 0.85)
+	var gown := CylinderMesh.new()
+	gown.top_radius = 0.2
+	gown.bottom_radius = 0.42
+	gown.height = 1.05
+	gown.radial_segments = 12
+	root.add_child(_mesh(gown, robe, Vector3(0.0, 0.53, 0.0)))
+	root.add_child(_box(Vector3(0.22, 0.08, 0.5), Color(0.25, 0.2, 0.15), Vector3(0.02, 0.04, 0.0)))
+	root.add_child(_box(Vector3(0.46, 0.06, 0.46), Color(0.45, 0.32, 0.2), Vector3(0.0, 0.95, 0.0), Vector3.ZERO, false))
+	# Mantle over the shoulders, hanging down the back.
+	root.add_child(_capsule(0.2, 0.72, fur, Vector3(-0.04, 1.12, 0.0), Vector3(PI / 2.0, 0.0, 0.0)))
+	root.add_child(_box(Vector3(0.12, 0.9, 0.6), fur.darkened(0.15), Vector3(-0.22, 0.75, 0.0), Vector3(0.0, 0.0, -0.08)))
+	# Beads and an amulet.
+	for i in 5:
+		var bead := _sphere(0.035, [Color(0.2, 0.6, 0.55), Color(0.7, 0.3, 0.2), gold][i % 3], Vector3(0.2, 1.1 - i * 0.04, -0.12 + i * 0.06), 0.0)
+		root.add_child(bead)
+	root.add_child(_glow(0.04, teal, Vector3(0.22, 0.98, 0.0)))
+	# Head: pale face, long nose, silver braids, gold winged headdress.
+	root.add_child(_sphere(0.15, skin, Vector3(0.07, 1.47, 0.0)))
+	root.add_child(_cone(0.035, 0.12, skin, Vector3(0.23, 1.45, 0.0), Vector3(0.0, 0.0, -PI / 2.0)))
+	root.add_child(_box(Vector3(0.12, 0.3, 0.32), silver, Vector3(-0.07, 1.42, 0.0)))
+	for z: float in [-0.13, 0.13]:
+		root.add_child(_capsule(0.04, 0.42, silver, Vector3(0.08, 1.2, z)))
+	root.add_child(_glow(0.022, Color(0.75, 1.0, 0.95), Vector3(0.17, 1.5, 0.07)))
+	root.add_child(_sphere(0.17, gold, Vector3(0.05, 1.56, 0.0), 1.12, true))
+	for z: float in [-0.1, 0.1]:
+		root.add_child(_cone(0.06, 0.26, gold, Vector3(-0.02, 1.75, z), Vector3(signf(z) * 0.5, 0.0, 0.5)))
+	root.add_child(_cone(0.05, 0.16, gold, Vector3(0.1, 1.74, 0.0), Vector3(0.0, 0.0, -0.2)))
+	# Free hand raised, casting.
+	var hand := _pivot("Hand", Vector3(0.12, 1.25, -0.22))
+	hand.add_child(_box(Vector3(0.08, 0.38, 0.08), robe, Vector3(0.0, 0.15, 0.0)))
+	hand.add_child(_box(Vector3(0.07, 0.12, 0.05), skin, Vector3(0.0, 0.38, 0.0)))
+	hand.rotation.z = -0.9
+	root.add_child(hand)
+	# The staff in the near hand, crystal on top.
+	var staff := _pivot("Staff", Vector3(0.32, 0.0, 0.28))
+	var wood := Color(0.42, 0.3, 0.18)
+	for i in 4:
+		staff.add_child(_box(Vector3(0.06, 0.48, 0.06), wood, Vector3(sin(i * 1.7) * 0.025, 0.24 + i * 0.44, 0.0),
+			Vector3(0.0, 0.0, sin(i * 2.3) * 0.08)))
+	staff.add_child(_box(Vector3(0.09, 0.1, 0.1), skin, Vector3(0.0, 1.1, 0.0), Vector3.ZERO, false))
+	var crystal := _pivot("Crystal", Vector3(0.0, 1.95, 0.0))
+	var gem := _sphere(0.12, teal, Vector3.ZERO, 1.1)
+	gem.scale = Vector3(0.8, 1.2, 0.8)
+	gem.material_override = Shapes.glow(teal, 1.0)
+	crystal.add_child(gem)
+	var light := OmniLight3D.new()
+	light.light_color = teal
+	light.light_energy = 0.8
+	light.omni_range = 2.5
+	crystal.add_child(light)
+	staff.add_child(crystal)
+	root.add_child(staff)
+	return root
+
+
+## The volve's rune bolt: a glowing teal orb with a rune.
+static func bolt() -> Node3D:
+	var root := Node3D.new()
+	root.add_child(_glow(0.2, Color(0.3, 0.95, 0.85), Vector3.ZERO))
+	var halo := _glow(0.3, Color(0.3, 0.95, 0.85), Vector3.ZERO)
+	halo.material_override = Shapes.glow(Color(0.3, 0.95, 0.85), 0.35)
+	root.add_child(halo)
+	for a: float in [0.0, 0.7, -0.7]:
+		var stroke := MeshInstance3D.new()
+		stroke.mesh = BoxMesh.new()
+		(stroke.mesh as BoxMesh).size = Vector3(0.04, 0.22 if a == 0.0 else 0.12, 0.02)
+		stroke.material_override = Shapes.glow(Color.WHITE, 1.0)
+		stroke.position = Vector3(0.0 if a == 0.0 else 0.04, 0.0 if a == 0.0 else 0.04 * signf(a), 0.22)
+		stroke.rotation.z = a
+		root.add_child(stroke)
 	return root
 
 

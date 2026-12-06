@@ -65,18 +65,28 @@ func _ready() -> void:
 ## 720 x 1280 layout, whichever way the phone is held).
 func _layout() -> void:
 	var size := get_viewport().get_visible_rect().size
+	# On a phone, keep inside the safe area (notches, rounded corners).
+	var inset := Vector4.ZERO ## left, right, bottom, in HUD pixels
+	if OS.has_feature("mobile"):
+		var safe := DisplayServer.get_display_safe_area()
+		var window := Vector2(DisplayServer.window_get_size())
+		if safe.size.x > 0 and window.x > 0.0:
+			var k := size / window
+			inset = Vector4(safe.position.x * k.x, (window.x - safe.end.x) * k.x, (window.y - safe.end.y) * k.y, 0.0)
+	size.y -= inset.z
 	# Clear of the bottom edge (the phone's own gesture area).
-	var cross := Vector2(210.0, size.y - 250.0)
+	var cross := Vector2(210.0 + inset.x, size.y - 250.0)
 	_put("pf_left", cross + Vector2(-100.0, 0.0))
 	_put("pf_right", cross + Vector2(100.0, 0.0))
 	_put("pf_up", cross + Vector2(0.0, -125.0))
 	_put("pf_down", cross + Vector2(0.0, 120.0))
-	_put("pf_jump", Vector2(size.x - 140.0, size.y - 210.0))
+	var right := size.x - inset.y
+	_put("pf_jump", Vector2(right - 140.0, size.y - 210.0))
 	# Upright the screen is narrow: the axe goes above jump, away from the arrows.
 	if size.y > size.x:
-		_put("pf_action", Vector2(size.x - 140.0, size.y - 420.0))
+		_put("pf_action", Vector2(right - 140.0, size.y - 420.0))
 	else:
-		_put("pf_action", Vector2(size.x - 330.0, size.y - 150.0))
+		_put("pf_action", Vector2(right - 330.0, size.y - 150.0))
 
 
 func _put(action: String, centre: Vector2) -> void:
