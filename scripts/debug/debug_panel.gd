@@ -44,6 +44,13 @@ static func load_camera(tuning: GameTuning) -> void:
 		tuning.set(c[0], file.get_value("camera", c[0], tuning.get(c[0])))
 
 
+## Back to the tuning file's upright camera (from the settings screen).
+static func reset_camera(tuning: GameTuning) -> void:
+	for key: String in _camera_defaults:
+		tuning.set(key, _camera_defaults[key])
+	DirAccess.remove_absolute(ProjectSettings.globalize_path(CAMERA_FILE))
+
+
 static func _save_camera(tuning: GameTuning) -> void:
 	var file := ConfigFile.new()
 	for c: Array in CAMERA:

@@ -5,8 +5,8 @@ extends CanvasLayer
 ## Android's installer for it: one tap there installs it over this one.
 ## (Godot opens a local file through its own FileProvider; Android asks once
 ## to allow installing apps from Viking Runner.) Elsewhere it opens the page.
-## Offered at the start of a run and when it is over, so it never sits in
-## the way of a swipe. Shows the running version in a corner.
+## Offered on the start menu and at game over, so it never sits in the
+## way of a swipe. Shows the running version in a corner.
 
 const LATEST := "https://api.github.com/repos/Craszus/VikingRunner/releases/latest"
 const APK := "user://update.apk"
@@ -129,8 +129,9 @@ func _on_answer(result: int, code: int, _headers: PackedStringArray, body: Packe
 
 
 func _process(_delta: float) -> void:
-	var run: RunState = game.run if game != null else null
-	_button.visible = not _apk_url.is_empty() and (run == null or run.over or run.time < 6.0)
+	# Only on the start menu and game over, never in the way of a run.
+	var menu: bool = game == null or game.state == "menu" or game.state == "over"
+	_button.visible = not _apk_url.is_empty() and menu
 	# The bar stays up while it loads, also once the run is going.
 	_bar.visible = _state == "loading"
 	if _state == "loading":

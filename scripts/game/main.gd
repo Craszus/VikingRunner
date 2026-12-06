@@ -10,6 +10,11 @@ var track := Track.new()
 var player := Player.new()
 var input := InputLayer.new()
 var hud := Hud.new()
+var menus := Menus.new()
+## "menu" (start screen, world waits), "running", "paused" or "over".
+## Tests and headless runs start straight in "running".
+var state := "running"
+var _hit_before := false ## for the buzz when a hit lands
 var debug_panel := DebugPanel.new()
 var camera := Camera3D.new()
 var troll: MeshInstance3D
@@ -39,6 +44,7 @@ func _exit_tree() -> void:
 
 func _ready() -> void:
 	tuning = load(TUNING_PATH)
+	Settings.load_all()
 	DebugPanel.load_camera(tuning)
 	run = RunState.new(tuning)
 	_build_environment()
@@ -66,7 +72,26 @@ func _ready() -> void:
 	input.restart_requested.connect(restart)
 	input.debug_requested.connect(func() -> void: debug_panel.visible = not debug_panel.visible)
 	add_child(hud)
-	hud.restart_pressed.connect(restart)
+	hud.pause_pressed.connect(pause)
+	menus.tuning = tuning
+	add_child(menus)
+	menus.play_pressed.connect(_start_run)
+	menus.resume_pressed.connect(resume)
+	menus.again_pressed.connect(func() -> void:
+		Settings.skip_menu = true
+		restart())
+	menus.menu_pressed.connect(func() -> void:
+		Settings.skip_menu = false
+		restart())
+	input.pause_requested.connect(func() -> void:
+		if state == "running":
+			pause()
+		elif state == "paused" and menus.screen == "pause":
+			resume())
+	if DisplayServer.get_name() != "headless" and not Settings.skip_menu:
+		state = "menu"
+		menus.show_start()
+	Settings.skip_menu = false
 	debug_panel.setup(self)
 	add_child(debug_panel)
 	_warm_up_shaders()
@@ -104,16 +129,64 @@ func restart() -> void:
 	get_tree().reload_current_scene()
 
 
+func _start_run() -> void:
+	menus.hide_all()
+	input.clear()
+	state = "running"
+
+
+func pause() -> void:
+	if state != "running":
+		return
+	state = "paused"
+	menus.show_pause()
+
+
+func resume() -> void:
+	menus.hide_all()
+	input.clear()
+	state = "running"
+
+
+## Leaving the app (home button, a call) pauses the run.
+func _notification(what: int) -> void:
+	if what == NOTIFICATION_APPLICATION_PAUSED or what == NOTIFICATION_APPLICATION_FOCUS_OUT:
+		pause()
+	elif what == NOTIFICATION_WM_GO_BACK_REQUEST:
+		# Android's back gesture: pause, or back out of pause and settings.
+		if state == "running":
+			pause()
+		elif menus.screen == "start":
+			get_tree().quit()
+		elif menus.screen == "pause":
+			resume()
+		elif menus.screen == "settings":
+			Settings.save()
+			if state == "menu":
+				menus.show_start()
+			else:
+				menus.show_pause()
+
+
+func _on_run_over() -> void:
+	state = "over"
+	Settings.buzz(250)
+	var best := Settings.record(int(run.distance), run.coins)
+	menus.show_over(run.crashed, int(run.distance), run.coins, best)
+
+
 func _physics_process(delta: float) -> void:
 	step(delta)
 
 
 ## One fixed tick of the game.
 func step(delta: float) -> void:
+	if run.over and state == "running":
+		_on_run_over()
 	# Stopped, but the camera still follows its settings (and the screen turning).
-	if run.over or camera_preview:
+	if run.over or camera_preview or state != "running":
 		_place(delta)
-		hud.refresh(run)
+		hud.refresh(run, state == "running")
 		return
 	if _room_time >= 0.0:
 		_step_room(delta)
@@ -155,6 +228,10 @@ func step(delta: float) -> void:
 		run.fall()
 	_check_collisions(old_s)
 	_check_gates(old_s)
+	var hit_now := run.troll_left > 0.0
+	if hit_now and not _hit_before and not run.over:
+		Settings.buzz(80)
+	_hit_before = hit_now
 	next_gate_in = track.update_gates(run.distance, run.speed())
 	_shift_origin()
 	_place(delta)

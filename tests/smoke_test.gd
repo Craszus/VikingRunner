@@ -55,6 +55,22 @@ func _run() -> void:
 	game.free()
 
 	game = _new_game()
+	for i in 30:
+		game.step(DT)
+	game.pause()
+	var paused_at: float = game.run.distance
+	for i in 60:
+		game.step(DT)
+	_check(game.state == "paused" and game.run.distance == paused_at and game.menus.screen == "pause",
+		"pause stops the run and shows the pause menu")
+	game.resume()
+	for i in 30:
+		game.step(DT)
+	_check(game.state == "running" and game.run.distance > paused_at and game.menus.screen == "",
+		"resume carries on")
+	game.free()
+
+	game = _new_game()
 	game.run.hit(true)
 	_check(game.run.over and game.run.crashed, "big obstacle head-on is a crash")
 	game.free()

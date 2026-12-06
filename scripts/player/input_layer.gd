@@ -4,6 +4,7 @@ extends Node
 
 signal restart_requested
 signal debug_requested
+signal pause_requested
 
 const SWIPE_MIN := 40.0
 const SWIPE_EARLY := 60.0
@@ -17,6 +18,11 @@ var _queue: Array[Dictionary] = []
 var _touch_start := Vector2.ZERO
 var _touch_active := false
 var _fingers := {}
+
+
+func clear() -> void:
+	_queue.clear()
+	_touch_active = false
 
 
 func press(action: String) -> void:
@@ -41,6 +47,8 @@ func _unhandled_input(event: InputEvent) -> void:
 			restart_requested.emit()
 		elif event.physical_keycode == KEY_F1:
 			debug_requested.emit()
+		elif event.physical_keycode == KEY_ESCAPE or event.physical_keycode == KEY_P:
+			pause_requested.emit()
 		elif KEYS.has(event.physical_keycode):
 			press(KEYS[event.physical_keycode])
 	elif event is InputEventScreenTouch:
@@ -64,7 +72,7 @@ func _unhandled_input(event: InputEvent) -> void:
 
 func _swipe(position: Vector2, minimum: float) -> void:
 	var d := position - _touch_start
-	if not _touch_active or d.length() < minimum:
+	if not _touch_active or d.length() < minimum * Settings.swipe:
 		return
 	_touch_active = false
 	if absf(d.x) > absf(d.y):
