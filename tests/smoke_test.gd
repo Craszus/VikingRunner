@@ -59,19 +59,44 @@ func _run() -> void:
 	_check(game.run.over and game.run.crashed, "big obstacle head-on is a crash")
 	game.free()
 
-	# Swapping branch late, just before the roads part.
-	game = _run_to("fork", 36.0, -1)
+	# Once the roads part, a fork is six lanes side by side: each press moves
+	# one lane, and the inner lane steps over to the other branch.
+	game = _run_to("fork", Chunk.FORK_STEM + 1.0, -1)
 	var late: Chunk = game.track.chunk_at(game.run.distance)
-	_check(not late.chosen and late.side == -1, "fork still open 36 m in")
-	game.player.try_action("right")
+	_check(not late.chosen and late.side == -1, "fork still open where the roads part")
 	var biggest := 0.0
+	var steps: Array[float] = []
+	var camera_jump := 0.0
+	for press in 3:
+		var start: Vector3 = game.player.global_transform * Vector3(game.player.lateral, 0, 0)
+		game.player.try_action("right")
+		for i in 15:
+			var before: Vector3 = game.player.global_transform * Vector3(game.player.lateral, 0, 0)
+			var camera_before: Vector3 = game.camera.global_position
+			game.step(DT)
+			var after: Vector3 = game.player.global_transform * Vector3(game.player.lateral, 0, 0)
+			biggest = maxf(biggest, before.distance_to(after))
+			camera_jump = maxf(camera_jump, camera_before.distance_to(game.camera.global_position))
+		var end: Vector3 = game.player.global_transform * Vector3(game.player.lateral, 0, 0)
+		# Sideways only: the stem runs straight down -z.
+		var across: Vector3 = late.global_transform.basis.x
+		steps.append(snappedf((end - start).dot(across), 0.1))
+	_check(late.side == 1 and not late.chosen,
+		"third press steps over to the other branch (side %d, lane %d)" % [late.side, game.player.lane])
+	_check(steps[0] > 2.0 and steps[1] > 2.0 and steps.all(func(d: float) -> bool: return d > 0.0 and d < 3.2),
+		"each press moves one lane, also across (%s m)" % [steps])
+	var presses := 0
+	while late.side == 1 and presses < 4:
+		game.player.try_action("left")
+		presses += 1
+		for i in 12:
+			game.step(DT)
+	_check(late.side == -1 and presses >= 2,
+		"and back again, lane by lane (%d presses, side %d, lane %d, at %.0f m)" % [presses, late.side, game.player.lane, game.run.distance - late.start_s])
+	_check(biggest < 0.8 and camera_jump < 0.8,
+		"no jump when crossing (player %.2f, camera %.2f m per tick)" % [biggest, camera_jump])
 	while game.run.distance < late.start_s + 80.0:
-		var before: Vector3 = game.player.global_transform * Vector3(game.player.lateral, 0, 0)
 		game.step(DT)
-		var after: Vector3 = game.player.global_transform * Vector3(game.player.lateral, 0, 0)
-		biggest = maxf(biggest, before.distance_to(after))
-	_check(late.side == 1 and game.player.lane == 0, "one press from the left lane swaps branch")
-	_check(biggest < 0.8, "no jump when swapping (max %.2f m per tick)" % biggest)
 	var next: Chunk = game.track.chunks[game.track.chunks.find(late) + 1]
 	_check(next.position.distance_to(late.end_transform().origin) < 0.01, "track continues after a swap")
 	game.free()

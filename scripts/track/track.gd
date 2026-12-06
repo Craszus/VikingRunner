@@ -139,28 +139,47 @@ func nearby_chunks(s: float) -> Array[Chunk]:
 	return result
 
 
-## Called every tick on a fork. The lane (or, from the middle, the last
-## steering direction) picks the branch, and it can change until the roads part.
-func steer_fork(s: float, lane: int, last_steer: int, delta: float) -> void:
+## Called every tick on a fork. While it is still one road, the lane (or,
+## from the middle, the last steering direction) picks the branch: nothing
+## has moved apart yet, so the switch cannot be seen. Once the roads part you
+## stay on your branch, and only cross_fork() takes you over, one lane at a time.
+func steer_fork(s: float, lane: int, last_steer: int) -> void:
 	var chunk := chunk_at(s)
-	if chunk.kind != "fork":
+	if chunk.kind != "fork" or chunk.chosen:
 		return
-	var way := chunk.side
-	if not chunk.chosen:
-		way = lane if lane != 0 else last_steer
-	chunk.aim(way, delta * 6.0)
-	if not chunk.chosen and s >= chunk.start_s + Chunk.FORK_COMMIT:
+	if s < chunk.start_s + Chunk.FORK_STEM:
+		var way := lane if lane != 0 else last_steer
+		if way != 0:
+			chunk.side = way
+			chunk.lean = way
+	elif s >= chunk.start_s + Chunk.FORK_COMMIT:
 		chunk.choose()
-		_next_transform = chunk.transform * _branch_end(chunk)
+		_next_transform = chunk.transform * chunk.local_frame(chunk.length)
 
 
-## The end of the taken branch, even if the lean is still easing over.
-func _branch_end(chunk: Chunk) -> Transform3D:
-	var eased := chunk.lean
-	chunk.lean = chunk.side
-	var result := chunk.local_frame(chunk.length)
-	chunk.lean = eased
-	return result
+## Steps from the inner lane of one branch to the next lane of the other,
+## while the roads still touch (they do up to FORK_COMMIT: then they are
+## 2 * FORK_OFFSET * smoothstep apart, under three lanes). Returns the lane to
+## move to, or 2 when there is no crossing here. The track frame jumps to the
+## other branch; the caller keeps everything where it was on screen.
+func cross_fork(s: float, from_x: float, direction: int) -> int:
+	var chunk := chunk_at(s)
+	if chunk.kind != "fork" or chunk.chosen or direction != -chunk.side \
+			or s < chunk.start_s + Chunk.FORK_STEM:
+		return 2
+	var before := frame_at(s)
+	chunk.side = direction
+	chunk.lean = direction
+	var x := (frame_at(s).affine_inverse() * (before * Vector3(from_x, 0.0, 0.0))).x
+	var order := [-1, 0, 1] if direction > 0 else [1, 0, -1]
+	for lane: int in order:
+		# The nearest lane at or past where you are; while the roads still
+		# overlap, that is the outer lane of the other road, close by.
+		if (lane * tuning.lane_width - x) * direction > -0.05:
+			return lane
+	chunk.side = -direction
+	chunk.lean = -direction
+	return 2
 
 
 func _fork_pending() -> bool:

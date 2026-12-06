@@ -24,6 +24,8 @@ var _move_time := 0.15
 var _fall_speed := 0.0 ## > 0 while fast dropping
 var _lane_from := 0.0
 var _lane_t := 1.0
+var _shift_z := 0.0 ## left over along the road after crossing at a fork, fades out
+var cross := Callable() ## set by the game: steering out past the edge of a fork branch
 var _body: MeshInstance3D
 var _head: MeshInstance3D
 
@@ -93,6 +95,15 @@ func set_layout(new_layout: String) -> void:
 	_move_to_lane(target, 0.35)
 
 
+## Over to the other branch of a fork: the track frame has moved under the
+## player, so `now` is where the player was, in the new frame.
+func step_across(target: int, now: Vector3) -> void:
+	lateral = now.x
+	_shift_z = now.z
+	_move_to_lane(target)
+	previous_lane = target
+
+
 ## Straight into a lane, with no lane change (back from the 2D room).
 func place_in_lane(target: int) -> void:
 	lane = target
@@ -115,6 +126,7 @@ func stagger() -> void:
 
 func step(delta: float, floor_height := 0.0) -> void:
 	floor_y = floor_height
+	_shift_z = move_toward(_shift_z, 0.0, delta * 6.0)
 	if _lane_t < 1.0:
 		_lane_t = minf(_lane_t + delta / _move_time, 1.0)
 		lateral = lerpf(_lane_from, lane_x(lane), smoothstep(0.0, 1.0, _lane_t))
@@ -153,6 +165,9 @@ func _steer(direction: int) -> void:
 	if layout == "single":
 		return
 	var target := lane + direction
+	if layout == "full" and absi(target) > 1 and cross.is_valid():
+		cross.call(direction)
+		return
 	# No way across the open air beside the lane that split off.
 	if gap_open and drift_lane != 0 and (lane == drift_lane or target == drift_lane):
 		return
@@ -185,7 +200,7 @@ func _update_visual() -> void:
 	var wobble := sin(stagger_left * 14.0) * fade
 	var sway := wobble * 0.25
 	var tilt := Basis(Vector3.BACK, wobble * 0.35)
-	var feet := Vector3(lateral + sway, height, 0.0)
+	var feet := Vector3(lateral + sway, height, _shift_z)
 	_body.scale.y = h / tuning.player_height
 	_body.basis = tilt.scaled(Vector3(1.0, h / tuning.player_height, 1.0))
 	_body.position = feet + tilt * Vector3(0.0, h * 0.5, 0.0)

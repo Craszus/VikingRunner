@@ -57,6 +57,7 @@ func _ready() -> void:
 	camera.fov = 65.0
 	camera.far = 300.0
 	input.buffer_time = tuning.input_buffer
+	player.cross = _cross_fork
 	add_child(input)
 	input.restart_requested.connect(restart)
 	input.debug_requested.connect(func() -> void: debug_panel.visible = not debug_panel.visible)
@@ -128,7 +129,7 @@ func step(delta: float) -> void:
 	var old_s := run.distance
 	run.step(delta)
 	track.run_time = run.time
-	track.steer_fork(run.distance, player.lane, player.last_steer, delta)
+	track.steer_fork(run.distance, player.lane, player.last_steer)
 	track.update(run.distance, run.base_speed())
 	if track.update_moving(run.distance, run.speed(), delta):
 		warnings += 1
@@ -282,6 +283,23 @@ func _place(delta: float) -> void:
 
 ## Follows the player's lane on a soft spring: it starts late, swings a
 ## little past, and settles, instead of jumping along at once.
+## Crossing to the other branch of a fork: the track frame jumps over, so
+## the player, camera and troll are moved by the same amount the other way.
+func _cross_fork(direction: int) -> void:
+	var before := track.frame_at(run.distance)
+	var spot := before * Vector3(player.lateral, 0.0, 0.0)
+	var lane := track.cross_fork(run.distance, player.lane_x(player.lane), direction)
+	if lane == 2:
+		return
+	var after := track.frame_at(run.distance)
+	var shift := (after.affine_inverse() * before.origin).x
+	player.step_across(lane, after.affine_inverse() * spot)
+	_camera_side += (before.origin - after.origin).dot(_camera_frame.basis.x)
+	_troll_lateral += shift
+	player.transform = after
+	player.reset_physics_interpolation()
+
+
 func _swing_troll(delta: float) -> void:
 	if not troll.visible:
 		_troll_lateral = player.lateral

@@ -54,7 +54,7 @@ var obstacles: Array[Dictionary] = []
 var coins: Array[Dictionary] = []
 var gate := {}
 var side := -1 ## fork: the branch the centre line follows (-1 left, 1 right)
-var lean := -1.0 ## fork: eases towards side, so swapping branch never jumps
+var lean := -1.0 ## fork: the branch the track frame follows (side, except while building)
 var rise_after := 4.0 ## fork: height change of the ramp that follows
 var chosen := false ## fork: the player has taken a branch
 var _stubs := {} ## fork: road drawn past each branch until the real track exists
@@ -216,12 +216,6 @@ func set_high_lane(lane: int) -> void:
 		var slab := Shapes.sized_box(Vector3(2.3, 0.3, a.distance_to(b)), Shapes.LINE,
 				Transform3D(Basis.looking_at(b - a), (a + b) * 0.5 - Vector3(0.0, 0.15, 0.0)))
 		_attach(slab)
-
-
-## Points the fork towards a branch. Can be changed until choose().
-func aim(new_side: int, step_size: float) -> void:
-	side = new_side
-	lean = move_toward(lean, float(side), step_size)
 
 
 ## Commits a fork to its current side and drops everything on the other one.
