@@ -395,6 +395,8 @@ func clear_content() -> void:
 	# Coins go back to the pool; everything else is freed.
 	var pooled := {}
 	for c in coins:
+		if c.has("value"):
+			continue # a treasure: freed with the rest
 		if c.node.get_parent() == _content:
 			_content.remove_child(c.node)
 		Shapes.return_coin(c.node)
@@ -508,6 +510,17 @@ func add_coin(offset: float, lane: int, lane_width: float, lift := 0.0) -> void:
 	node.rotate_object_local(Vector3.RIGHT, PI / 2.0)
 	_attach(node)
 	coins.append({"s": start_s + offset, "x": x, "y": y, "node": node, "taken": false, "branch": side})
+
+
+## A big coin worth `value` coins (not pooled).
+func add_treasure(offset: float, lane: int, lane_width: float, value: int) -> void:
+	var node := Shapes.cylinder(0.65, 0.16, Shapes.COIN.lightened(0.15))
+	var x := lane_x_at(lane, lane_width, offset)
+	var y := floor_height(offset, lane)
+	node.transform = local_frame(offset).translated_local(Vector3(x, y + 1.0, 0.0))
+	node.rotate_object_local(Vector3.RIGHT, PI / 2.0)
+	_attach(node)
+	coins.append({"s": start_s + offset, "x": x, "y": y, "node": node, "taken": false, "branch": side, "value": value})
 
 
 func _make_curve() -> Curve3D:

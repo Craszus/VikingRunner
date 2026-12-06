@@ -23,11 +23,6 @@ var _camera_frame := Transform3D.IDENTITY
 var _troll_distance := 12.0
 var _troll_lateral := 0.0
 var _troll_swing := 0.0 ## sideways speed of the troll, m/s
-const PORTRAIT_FOV := 70.0 ## horizontal, when held upright
-const PORTRAIT_UP := 1.5 ## m higher camera when held upright
-const PORTRAIT_BACK := -2.5 ## m: much closer, so the player is big and the road ahead short
-const PORTRAIT_LOOK_AHEAD := 3.0 ## m, instead of camera_look_ahead
-const PORTRAIT_SHIFT := 0.2 ## share of half the screen height the view is shifted down
 const TROLL_STIFFNESS := 40.0 ## about 1 Hz, so it lags a lane change by ~0.3 s
 const TROLL_DAMPING := 8.0 ## a little under critical: one small overshoot
 var _camera_lift := 0.0 ## smoothed height of the surface under the player
@@ -39,6 +34,7 @@ func _exit_tree() -> void:
 
 func _ready() -> void:
 	tuning = load(TUNING_PATH)
+	DebugPanel.load_camera(tuning)
 	run = RunState.new(tuning)
 	_build_environment()
 	add_child(track)
@@ -183,7 +179,7 @@ func _check_collisions(old_s: float) -> void:
 			if absf(player.lateral - c.x) < 1.0 and bottom < c.y + 1.2 and bottom > c.y - 1.0:
 				c.taken = true
 				c.node.visible = false
-				run.coins += 1
+				run.coins += c.get("value", 1)
 
 
 ## Running through a gate's lane enters the placeholder 2D room.
@@ -243,18 +239,18 @@ func _place(delta: float) -> void:
 	# Position stays locked to the player; only rotation and lane offset lag.
 	_camera_frame.origin = frame.origin
 	var portrait := _fit_camera()
-	var side := player.lateral * (0.35 if portrait else 0.6)
+	var side := player.lateral * (tuning.portrait_side if portrait else 0.6)
 	# Rise with the high route (not with jumps), and aim at the road ahead so
 	# ramps do not hide it or push the player out of the picture.
 	_camera_lift = lerpf(_camera_lift, player.floor_y, weight)
 	var rise_back := track.frame_at(run.distance - tuning.camera_back).origin.y - frame.origin.y
 	var rise_ahead := track.frame_at(run.distance + tuning.camera_look_ahead).origin.y - frame.origin.y
-	var up := tuning.camera_up + (PORTRAIT_UP if portrait else 0.0)
-	var back := tuning.camera_back + (PORTRAIT_BACK if portrait else 0.0)
+	var up := tuning.portrait_up if portrait else tuning.camera_up
+	var back := tuning.portrait_back if portrait else tuning.camera_back
 	camera.position = _camera_frame * Vector3(
 		side, up + _camera_lift + maxf(rise_back, 0.0), back)
 	camera.look_at(_camera_frame * Vector3(
-		side, 0.8 + _camera_lift + rise_ahead * 0.5, -(PORTRAIT_LOOK_AHEAD if portrait else tuning.camera_look_ahead)))
+		side, 0.8 + _camera_lift + rise_ahead * 0.5, -(tuning.portrait_look_ahead if portrait else tuning.camera_look_ahead)))
 
 	var target := 2.8 if run.troll_left > 0.0 or run.over else 12.0
 	_troll_distance = move_toward(_troll_distance, target, delta * 14.0)
@@ -292,10 +288,10 @@ func _fit_camera() -> bool:
 	if portrait:
 		# Off-centre view: the picture is shifted down, so the road ahead
 		# fills the tall screen instead of the sky.
-		var half_width := camera.near * tan(deg_to_rad(PORTRAIT_FOV * 0.5))
+		var half_width := camera.near * tan(deg_to_rad(tuning.portrait_fov * 0.5))
 		camera.projection = Camera3D.PROJECTION_FRUSTUM
 		camera.size = half_width * 2.0
-		camera.frustum_offset = Vector2(0.0, -PORTRAIT_SHIFT * half_width * size.y / size.x)
+		camera.frustum_offset = Vector2(0.0, -tuning.portrait_shift * half_width * size.y / size.x)
 	else:
 		camera.projection = Camera3D.PROJECTION_PERSPECTIVE
 		camera.fov = 65.0

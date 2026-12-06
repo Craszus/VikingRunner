@@ -134,6 +134,12 @@ func _test_gap() -> void:
 		heights[chunk.gap_height > 0.0] = true
 		counts[chunk.holes.size()] = true
 		var side_obstacles := chunk.obstacles.filter(func(o: Dictionary) -> bool: return o.lane == -1)
+		var side_coins := chunk.coins.filter(func(c: Dictionary) -> bool: return c.x < -2.5 - 1.2)
+		var treasure := chunk.coins.filter(func(c: Dictionary) -> bool: return c.get("value", 1) > 1)
+		_check(chunk.holes.size() >= 2 and side_coins.size() >= 15 and treasure.size() == 1,
+			"side lane: harder (%d holes, %d obstacles) and richer (%d coins, treasure %d)" % [
+			chunk.holes.size(), side_obstacles.size(), side_coins.size(), treasure.size()])
+		var coins_before: int = game.run.coins
 		while game.run.distance < chunk.start_s + Chunk.GAP_OUT_TO:
 			game.step(DT)
 		var x: float = game.player.lateral
@@ -154,6 +160,8 @@ func _test_gap() -> void:
 					if to_go > 0.0 and to_go < reach:
 						p.try_action("slide" if o.kind == "rope" else "jump")
 			game.step(DT)
+		if jump and not game.run.over:
+			_check(game.run.coins - coins_before >= 10 + 10, "side lane pays: %d coins with the treasure" % (game.run.coins - coins_before))
 		if jump:
 			_check(not game.run.over, "jumping %d holes past %d obstacles (at %.1f, crashed %s, troll %.1f, h %.2f floor %.2f, holes %s, obstacles %s)" % [
 				chunk.holes.size(), side_obstacles.size(), game.run.distance - chunk.start_s, game.run.crashed,

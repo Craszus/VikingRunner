@@ -2,9 +2,21 @@ class_name DebugPanel
 extends CanvasLayer
 ## F1 or three-finger tap: FPS, draw calls, invincibility, locked speed,
 ## forced chunk type / obstacle / difficulty, gate now, and the track seed.
-## Choices are kept across restarts.
+## Choices are kept across restarts. The upright camera can be tuned here too;
+## those values are saved on the device and kept until reset.
 
 static var saved := {}
+const CAMERA_FILE := "user://camera.cfg"
+## Upright camera settings: tuning property, label, min, max, step.
+const CAMERA := [
+	["portrait_fov", "Synsvinkel (°)", 40.0, 110.0, 1.0],
+	["portrait_up", "Høyde (m)", 1.0, 12.0, 0.1],
+	["portrait_back", "Avstand bak (m)", 0.5, 12.0, 0.1],
+	["portrait_look_ahead", "Ser fram til (m)", 0.0, 15.0, 0.1],
+	["portrait_shift", "Bildet ned", 0.0, 0.8, 0.01],
+	["portrait_side", "Følger sideveis", 0.0, 1.0, 0.01],
+]
+static var _camera_defaults := {}
 
 var game: Node
 var run: RunState
@@ -17,6 +29,25 @@ static func apply_saved(run_state: RunState, track_node: Track) -> void:
 	run_state.invincible = saved.get("invincible", run_state.invincible)
 	track_node.forced_kind = saved.get("kind", track_node.forced_kind)
 	track_node.forced_obstacle = saved.get("obstacle", track_node.forced_obstacle)
+
+
+## Puts saved upright camera values over the tuning file's.
+static func load_camera(tuning: GameTuning) -> void:
+	if _camera_defaults.is_empty():
+		for c: Array in CAMERA:
+			_camera_defaults[c[0]] = tuning.get(c[0])
+	var file := ConfigFile.new()
+	if file.load(CAMERA_FILE) != OK:
+		return
+	for c: Array in CAMERA:
+		tuning.set(c[0], file.get_value("camera", c[0], tuning.get(c[0])))
+
+
+static func _save_camera(tuning: GameTuning) -> void:
+	var file := ConfigFile.new()
+	for c: Array in CAMERA:
+		file.set_value("camera", c[0], tuning.get(c[0]))
+	file.save(CAMERA_FILE)
 
 
 func setup(main: Node) -> void:
@@ -78,6 +109,47 @@ func setup(main: Node) -> void:
 	fresh.pressed.connect(func() -> void:
 		saved.erase("seed")
 		_restart())
+
+	_camera_controls(box)
+
+
+## A folding section with a slider for each upright camera value.
+func _camera_controls(box: Control) -> void:
+	var tuning: GameTuning = game.tuning
+	var toggle := _button(box, "Kamera stående ▸")
+	var section := VBoxContainer.new()
+	section.visible = saved.get("camera_open", false)
+	box.add_child(section)
+	toggle.text = "Kamera stående ▾" if section.visible else "Kamera stående ▸"
+	toggle.pressed.connect(func() -> void:
+		section.visible = not section.visible
+		saved.camera_open = section.visible
+		toggle.text = "Kamera stående ▾" if section.visible else "Kamera stående ▸")
+	var sliders := {}
+	for c: Array in CAMERA:
+		var label := Label.new()
+		section.add_child(label)
+		var slider := HSlider.new()
+		slider.focus_mode = Control.FOCUS_NONE
+		slider.min_value = c[2]
+		slider.max_value = c[3]
+		slider.step = c[4]
+		slider.custom_minimum_size.y = 40
+		slider.value = tuning.get(c[0])
+		section.add_child(slider)
+		var show_value := func(value: float) -> void:
+			label.text = "%s: %s" % [c[1], snappedf(value, c[4])]
+		show_value.call(slider.value)
+		slider.value_changed.connect(func(value: float) -> void:
+			tuning.set(c[0], value)
+			show_value.call(value)
+			_save_camera(tuning))
+		sliders[c[0]] = slider
+	var reset := _button(section, "Tilbakestill kamera")
+	reset.pressed.connect(func() -> void:
+		for key: String in _camera_defaults:
+			sliders[key].value = _camera_defaults[key]
+		DirAccess.remove_absolute(ProjectSettings.globalize_path(CAMERA_FILE)))
 
 
 func _restart() -> void:

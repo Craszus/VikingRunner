@@ -12,6 +12,8 @@ const SPECIAL_PICKS := ["bridge", "split", "merge", "fork", "gap"]
 const ATTACH_PER_TICK := 12
 ## The village road: how far out it runs, and where its gate stands.
 const DETOUR_DRIFT := 9.0
+## The big coin at the end of a side lane counts as this many coins.
+const TREASURE_VALUE := 10
 const DETOUR_GATE := 52.0
 const DETOUR_OUT_TO := 34.0 ## a gentle turn off, fully out here
 const NARROWING := ["bridge", "merge"]
@@ -429,15 +431,16 @@ func _add_high_coins(chunk: Chunk) -> void:
 
 
 ## The lane that splits off: how far out, how high, how long, its holes
-## (1-3, 2-4 m long, shorter when slow), an arc of coins over each, and jump or slide obstacles
-## between them.
+## (2-3, 2-4 m long, shorter when slow), and jump or slide obstacles between
+## them, more and closer than on the road. The reward: coins all along it,
+## arcs over holes and jumps, and a treasure worth TREASURE_VALUE at the end.
 func _shape_gap(chunk: Chunk, speed: float) -> void:
 	var drift_amount := rng.randf_range(1.5, 6.0)
 	var height := 0.0 if rng.randf() < 0.35 else rng.randf_range(1.0, 3.0)
-	var in_from := rng.randf_range(44.0, chunk.length - Chunk.GAP_BLEND - 10.0)
+	var in_from := rng.randf_range(60.0, chunk.length - Chunk.GAP_BLEND - 10.0)
 	var first := Chunk.GAP_OUT_TO + 4.0
 	var last := in_from - 4.0
-	var count := mini(rng.randi_range(1, 3), int((last - first) / 14.0))
+	var count := mini(rng.randi_range(2, 3), int((last - first) / 11.0))
 	var holes: Array[Vector2] = []
 	var part := (last - first) / maxi(count, 1)
 	for i in count:
@@ -447,21 +450,41 @@ func _shape_gap(chunk: Chunk, speed: float) -> void:
 		holes.append(Vector2(from, from + hole_length))
 	chunk.set_gap(drift_amount, height, in_from, holes)
 	var side := chunk.gap_side()
-	for hole in holes:
-		var middle := (hole.x + hole.y) * 0.5
-		for i in 7:
-			var d := (i - 3) * 1.0
-			chunk.add_coin(middle + d, side, tuning.lane_width, 1.2 * (1.0 - pow(d / 4.0, 2.0)))
-	# Obstacles at least 6 m from any hole, so there is room to land and act.
-	var spot := first
-	while spot < last:
-		var clear := holes.all(func(h: Vector2) -> bool: return spot < h.x - 6.0 or spot > h.y + 6.0)
-		if clear and rng.randf() < 0.5:
+	# Obstacles 6 m before a hole and a whole jump plus 2 m after it, so there
+	# is room to land and act, and 0.8 s apart like everywhere else.
+	var landing := speed * tuning.jump_airtime + 2.0
+	var placed: Array[Dictionary] = []
+	# Only where a raised lane is level, not on its slopes up and down.
+	var spot := first if height == 0.0 else Chunk.GAP_OUT_TO + 11.0
+	var stop := last if height == 0.0 else in_from - 11.0
+	while spot < stop:
+		var clear := holes.all(func(h: Vector2) -> bool: return spot < h.x - 6.0 or spot > h.y + landing)
+		if clear and rng.randf() < 0.8:
 			var kinds := ["barrel", "hurdle", "rope"]
-			chunk.add_obstacle(kinds[rng.randi_range(0, 2)], spot, side, tuning.lane_width)
-			spot += maxf(speed * 0.9, 9.0)
+			placed.append(chunk.add_obstacle(kinds[rng.randi_range(0, 2)], spot, side, tuning.lane_width))
+			spot += maxf(speed * 0.8, 8.0)
 		else:
 			spot += 2.0
+	# Coins all the way: an arc over each hole and each jump, low under ropes.
+	var arcs: Array[float] = []
+	for hole in holes:
+		arcs.append((hole.x + hole.y) * 0.5)
+	for o in placed:
+		if o.kind != "rope":
+			arcs.append(o.s - chunk.start_s)
+	var at := first - 6.0
+	while at < last + 2.0:
+		var lift := 0.0
+		var in_arc := false
+		for middle in arcs:
+			var d := at - middle
+			if absf(d) <= 3.0:
+				lift = 1.2 * (1.0 - pow(d / 4.0, 2.0))
+				in_arc = true
+		if in_arc or not chunk.in_hole(at, side):
+			chunk.add_coin(at, side, tuning.lane_width, lift)
+		at += 1.5
+	chunk.add_treasure(in_from - 1.0, side, tuning.lane_width, TREASURE_VALUE)
 
 
 ## The road to the village: the outer lane turns off for good, coins lead

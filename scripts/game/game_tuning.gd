@@ -30,6 +30,16 @@ extends Resource
 @export var camera_up := 3.5
 @export var camera_look_ahead := 10.0
 @export var camera_lag := 0.15
+@export_group("Camera held upright")
+## Used instead of the camera values above when the screen is taller than wide.
+## Can be tuned in the debug panel; the panel keeps its values in user://camera.cfg.
+@export var portrait_fov := 70.0 ## horizontal degrees
+@export var portrait_up := 5.0 ## m above the player
+@export var portrait_back := 3.5 ## m behind the player
+@export var portrait_look_ahead := 3.0 ## m ahead of the player that it aims at
+@export var portrait_shift := 0.2 ## share of half the screen the view is shifted down
+@export var portrait_side := 0.35 ## how much it follows the player sideways
+@export_group("")
 
 @export_group("Track")
 @export var chunks_ahead := 6
