@@ -28,17 +28,36 @@ static func _load(name: String) -> Mesh:
 	if not ResourceLoader.exists(path):
 		return null
 	var scene: Node = (load(path) as PackedScene).instantiate()
-	var found: MeshInstance3D = scene.find_children("*", "MeshInstance3D", true, false)[0]
-	var source := found.mesh
 	# Rebuild with the toon materials, matched on the colours from Blender.
+	# Each part keeps where it sat in Blender: its node transform is baked in,
+	# so the model stands centred on the lane with its base on the planks.
 	var mesh := ArrayMesh.new()
-	for i in source.get_surface_count():
-		mesh.add_surface_from_arrays(Mesh.PRIMITIVE_TRIANGLES, source.surface_get_arrays(i))
-		var colour := Color.WHITE
-		var original := source.surface_get_material(i) as BaseMaterial3D
-		if original != null:
-			colour = original.albedo_color
-		mesh.surface_set_material(i, material(colour))
+	for found: MeshInstance3D in scene.find_children("*", "MeshInstance3D", true, false):
+		var source := found.mesh
+		var xf := Transform3D.IDENTITY
+		var node: Node = found
+		while node != null and node != scene:
+			if node is Node3D:
+				xf = (node as Node3D).transform * xf
+			node = node.get_parent()
+		for i in source.get_surface_count():
+			var arrays := source.surface_get_arrays(i)
+			arrays[Mesh.ARRAY_VERTEX] = xf * (arrays[Mesh.ARRAY_VERTEX] as PackedVector3Array)
+			var normals: Variant = arrays[Mesh.ARRAY_NORMAL]
+			if normals is PackedVector3Array:
+				var turn := xf.basis.inverse().transposed()
+				var turned := PackedVector3Array()
+				turned.resize(normals.size())
+				for n in normals.size():
+					turned[n] = (turn * normals[n]).normalized()
+				arrays[Mesh.ARRAY_NORMAL] = turned
+			arrays[Mesh.ARRAY_TANGENT] = null
+			mesh.add_surface_from_arrays(Mesh.PRIMITIVE_TRIANGLES, arrays)
+			var colour := Color.WHITE
+			var original := source.surface_get_material(i) as BaseMaterial3D
+			if original != null:
+				colour = original.albedo_color
+			mesh.surface_set_material(mesh.get_surface_count() - 1, material(colour))
 	scene.free()
 	return mesh
 

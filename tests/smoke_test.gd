@@ -846,6 +846,16 @@ func _test_swipes() -> void:
 		got.append(action)
 		return true)
 	_check(got == ["right"], "a long swipe is one lane change (%s)" % [got])
+	# Quick swipes one after another with the same finger: each one counts.
+	got.clear()
+	for dir: float in [1.0, 1.0, -1.0, -1.0]:
+		touch.call(0, Vector2(600, 400), true)
+		drag.call(0, Vector2(600 + dir * 120, 402))
+		touch.call(0, Vector2(600 + dir * 120, 402), false)
+	layer.process_buffer(DT, func(action: String) -> bool:
+		got.append(action)
+		return true)
+	_check(got == ["right", "right", "left", "left"], "every new swipe changes lane (%s)" % [got])
 	layer.free()
 
 

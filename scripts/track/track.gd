@@ -348,7 +348,10 @@ func _fill(chunk: Chunk, speed: float) -> void:
 		# A moment without obstacles as a curve starts.
 		_next_row_s = maxf(_next_row_s, chunk.start_s + speed * tuning.curve_clear)
 	elif chunk.kind == "bridge":
-		_next_row_s = maxf(_next_row_s, chunk.start_s + speed)
+		# Nothing where the deck widens at either end: the lanes drawn there
+		# are no longer where the two bridge lanes are.
+		_next_row_s = maxf(_next_row_s, chunk.start_s + maxf(speed, Chunk.TAPER))
+		limit = minf(limit, end_s - Chunk.TAPER)
 	elif chunk.kind == "split":
 		chunk.set_high_lane(rng.randi_range(-1, 1))
 		_add_high_coins(chunk)

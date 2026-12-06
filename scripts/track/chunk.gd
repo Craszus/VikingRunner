@@ -104,6 +104,22 @@ func local_frame(offset: float) -> Transform3D:
 	return Transform3D(Basis(Vector3.UP, heading), pos)
 
 
+## Like local_frame, but tilted with the slope of the road, so things stood
+## on a ramp sit flat on the planks instead of floating or sinking at one end.
+func deck_frame(offset: float, lane := 0) -> Transform3D:
+	var f := local_frame(offset)
+	var a := minf(offset + 0.3, length)
+	var b := maxf(offset - 0.3, 0.0)
+	var tangent := local_frame(a).origin - local_frame(b).origin
+	if lane != 0 and lane == gap_side():
+		tangent.y += floor_height(a, lane) - floor_height(b, lane)
+	if is_zero_approx(tangent.y):
+		return f
+	var across := f.basis.x
+	var back := -(tangent - across * tangent.dot(across)).normalized()
+	return Transform3D(Basis(across, back.cross(across), back), f.origin)
+
+
 ## Height of the walkable surface above the centre line.
 func floor_height(offset: float, lane: int) -> float:
 	if lane != 0 and lane == gap_side():
@@ -350,7 +366,7 @@ func end_transform() -> Transform3D:
 func roll(o: Dictionary, distance: float) -> void:
 	o.s -= distance
 	var node: Node3D = o.node
-	node.transform = local_frame(o.s - start_s).translated_local(Vector3(o.x, 0.0, 0.0))
+	node.transform = deck_frame(o.s - start_s).translated_local(Vector3(o.x, 0.0, 0.0))
 	node.get_child(0).rotation.x += distance / ObstacleTypes.ROLL_RADIUS
 
 
@@ -488,7 +504,7 @@ func add_obstacle(obstacle_kind: String, offset: float, lane: int, lane_width: f
 	var node := ObstacleTypes.build(obstacle_kind)
 	var x := lane_x_at(lane, lane_width, offset)
 	var base := floor_height(offset, lane) if lane == gap_side() and lane != 0 else 0.0
-	node.transform = local_frame(offset).translated_local(Vector3(x, base, 0.0))
+	node.transform = deck_frame(offset, lane).translated_local(Vector3(x, base, 0.0))
 	_attach(node)
 	var o := {"base": base, "kind": obstacle_kind, "s": start_s + offset, "lane": lane, "x": x, "hit": false, "branch": side,
 		"node": node, "rolling": false, "warned": false, "enter": 0, "target_x": x, "from_x": x}
@@ -525,7 +541,7 @@ func slide_in(o: Dictionary, distance: float) -> void:
 
 func _place_entering(o: Dictionary) -> void:
 	var node: Node3D = o.node
-	node.transform = local_frame(o.s - start_s).translated_local(Vector3(o.x, 0.0, 0.0))
+	node.transform = deck_frame(o.s - start_s).translated_local(Vector3(o.x, 0.0, 0.0))
 
 
 ## A short street off the side of the road, with a house on each corner.

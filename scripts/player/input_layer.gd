@@ -22,6 +22,7 @@ var _used_axis := {} ## finger index -> "x" or "y": the axis it has already swip
 
 func clear() -> void:
 	_queue.clear()
+	_used_axis.clear()
 	for f in _fingers:
 		_fingers[f] = null
 
@@ -55,13 +56,16 @@ func _unhandled_input(event: InputEvent) -> void:
 	elif event is InputEventScreenTouch:
 		# Every finger swipes on its own; a swipe that keeps going (left,
 		# then up) counts again from where the last one was recognised.
+		# A new touch starts fresh: only one swipe along each axis per touch.
 		if event.pressed:
 			_fingers[event.index] = event.position
+			_used_axis.erase(event.index)
 			if _fingers.size() == 3 and debug_touch:
 				debug_requested.emit()
 		else:
 			_swipe(event.index, event.position, SWIPE_MIN)
 			_fingers.erase(event.index)
+			_used_axis.erase(event.index)
 	elif event is InputEventScreenDrag:
 		_swipe(event.index, event.position, SWIPE_EARLY)
 
