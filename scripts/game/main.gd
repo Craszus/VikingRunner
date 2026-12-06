@@ -21,7 +21,15 @@ var next_gate_in := INF ## seconds, for the debug panel
 var _room_time := -1.0 ## >= 0 while in the placeholder 2D room
 var _camera_frame := Transform3D.IDENTITY
 var _troll_distance := 12.0
+var _troll_lateral := 0.0
+var _troll_swing := 0.0 ## sideways speed of the troll, m/s
+const TROLL_STIFFNESS := 40.0 ## about 1 Hz, so it lags a lane change by ~0.3 s
+const TROLL_DAMPING := 8.0 ## a little under critical: one small overshoot
 var _camera_lift := 0.0 ## smoothed height of the surface under the player
+
+
+func _exit_tree() -> void:
+	Shapes.free_coin_pool()
 
 
 func _ready() -> void:
@@ -233,7 +241,27 @@ func _place(delta: float) -> void:
 	var target := 2.8 if run.troll_left > 0.0 or run.over else 12.0
 	_troll_distance = move_toward(_troll_distance, target, delta * 14.0)
 	troll.visible = _troll_distance < 11.0
-	troll.transform = frame.translated_local(Vector3(player.lateral, 1.2, _troll_distance))
+	_swing_troll(delta)
+	# Turned toward the player and leaning into the swing, like a tail.
+	var turn := atan2(_troll_lateral - player.lateral, _troll_distance)
+	var lean := clampf(-_troll_swing * 0.04, -0.35, 0.35)
+	var pose := Basis(Vector3.UP, turn) * Basis(Vector3.BACK, lean)
+	troll.transform = frame * Transform3D(pose, Vector3(_troll_lateral, 1.2, _troll_distance))
+
+
+## Follows the player's lane on a soft spring: it starts late, swings a
+## little past, and settles, instead of jumping along at once.
+func _swing_troll(delta: float) -> void:
+	if not troll.visible:
+		_troll_lateral = player.lateral
+		_troll_swing = 0.0
+		return
+	var steps := maxi(1, ceili(delta / (1.0 / 120.0)))
+	var dt := delta / steps
+	for i in steps:
+		var pull := (player.lateral - _troll_lateral) * TROLL_STIFFNESS - _troll_swing * TROLL_DAMPING
+		_troll_swing += pull * dt
+		_troll_lateral += _troll_swing * dt
 
 
 func _build_environment() -> void:

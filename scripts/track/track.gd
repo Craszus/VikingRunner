@@ -8,6 +8,8 @@ var rng := RandomNumberGenerator.new()
 const SPECIAL := ["bridge", "split", "merge", "fork", "gap_left", "gap_right"]
 ## Picked with equal chance; "gap" becomes gap_left or gap_right.
 const SPECIAL_PICKS := ["bridge", "split", "merge", "fork", "gap"]
+## Content nodes put in the tree per tick (see Chunk.attach_some).
+const ATTACH_PER_TICK := 12
 const NARROWING := ["bridge", "merge"]
 ## Plain road with room beside it for side streets.
 const SIDE_STREETS := ["straight", "left", "right", "ramp_up", "ramp_down"]
@@ -59,14 +61,16 @@ func setup(game_tuning: GameTuning, seed_value: int) -> void:
 ## Builds one chunk of every kind (and every road a fork can show) before
 ## the run starts, so none has to be built while running.
 func _prebuild() -> void:
-	for kind: String in Chunk.KINDS:
-		var chunk := Chunk.new()
-		chunk.setup(kind, tuning.lane_width)
-		if kind == "fork":
-			for rise: float in [4.0, -4.0]:
-				for cross: bool in [false, true]:
-					chunk.set_ramp(rise, cross)
-		_pool[kind].append(chunk)
+	# Two of each, since two of a kind can be on the road at once.
+	for copy in 2:
+		for kind: String in Chunk.KINDS:
+			var chunk := Chunk.new()
+			chunk.setup(kind, tuning.lane_width)
+			if kind == "fork":
+				for rise: float in [4.0, -4.0]:
+					for cross: bool in [false, true]:
+						chunk.set_ramp(rise, cross)
+			_pool[kind].append(chunk)
 
 
 ## Every layout in config/chunk_layouts.
@@ -93,10 +97,19 @@ func update(player_s: float, speed: float) -> void:
 	var spawned := 0
 	while not _fork_pending() and (
 			chunks.is_empty() or chunks.size() - 1 - _index_of(player_s) < tuning.chunks_ahead):
-		if spawned > 0 and chunks.size() - 1 - _index_of(player_s) >= 2:
+		if spawned > 0 and chunks.size() - 1 - _index_of(player_s) >= 1:
 			break
 		_spawn(speed)
 		spawned += 1
+	# Content goes into the tree a little at a time, nearest chunk first;
+	# chunks the player is about to reach get all of theirs at once.
+	var budget := ATTACH_PER_TICK
+	var here := _index_of(player_s)
+	for i in range(here, chunks.size()):
+		if i <= here + 1:
+			chunks[i].attach_all()
+		else:
+			budget = chunks[i].attach_some(budget)
 
 
 func frame_at(s: float) -> Transform3D:
@@ -287,6 +300,7 @@ func _fill(chunk: Chunk, speed: float) -> void:
 			break
 		ahead += Chunk.KINDS[planned].length
 	if chunk.kind == "merge":
+		_fill_merge(chunk, speed)
 		return
 	_maybe_gate(chunk, speed)
 	if chunk.kind == "fork":
@@ -317,8 +331,15 @@ func _fill(chunk: Chunk, speed: float) -> void:
 		var offset := _next_row_s - chunk.start_s
 		var spacing := ChunkLayout.DEFAULT_SPACING
 		if layout == null:
-			# Breather: coins only.
-			_coin_line(chunk, offset, lanes[rng.randi_range(0, lanes.size() - 1)], gap * spacing)
+			# Breather: coins, and every other row one easy jump or slide
+			# obstacle in another lane, so it is calmer but never empty.
+			var coin_lane: int = lanes[rng.randi_range(0, lanes.size() - 1)]
+			_coin_line(chunk, offset, coin_lane, gap * spacing)
+			if row_index % 2 == 1 and _time_at(chunk.start_s + offset, speed) > tuning.warmup_time * 0.5:
+				var others: Array = lanes.filter(func(l: int) -> bool: return l != coin_lane)
+				_place(chunk, ["barrel", "hurdle", "rope"][rng.randi_range(0, 2)], offset,
+						others[rng.randi_range(0, others.size() - 1)])
+			row_index += 1
 		else:
 			var row: String = layout.rows[row_index % layout.rows.size()]
 			var cells := ChunkLayout.cells_of(row)
@@ -326,6 +347,22 @@ func _fill(chunk: Chunk, speed: float) -> void:
 			_add_row(chunk, offset, cells, lanes, gap * spacing)
 			row_index += 1
 		_next_row_s += gap * spacing
+	# Up to a merge only the middle lane goes on: single jump or slide
+	# obstacles there keep the run-in busy without trapping anyone.
+	if not _plan.is_empty() and _plan[0] == "merge" and ChunkLayout.lane_count(chunk.kind) == 3:
+		while _next_row_s < end_s - 2.0:
+			if absf(_next_row_s - gate_s) >= clear:
+				_place(chunk, ["barrel", "hurdle", "rope"][rng.randi_range(0, 2)], _next_row_s - chunk.start_s, 0)
+			_next_row_s += gap
+
+
+## A merge: jump or slide obstacles in the single lane, and outer-lane rows
+## once it opens up again.
+func _fill_merge(chunk: Chunk, speed: float) -> void:
+	if director.range_at(_time_at(chunk.start_s, speed)).x <= 0:
+		return
+	_place(chunk, ["barrel", "hurdle", "rope"][rng.randi_range(0, 2)], (Chunk.SINGLE_FROM + Chunk.SINGLE_TO) * 0.5, 0)
+	_next_row_s = chunk.start_s + chunk.length + 1.0
 
 
 ## Run time when the player is expected to reach s.

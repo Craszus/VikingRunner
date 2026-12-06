@@ -12,13 +12,15 @@ barrel, hekk, tau, kasser, mynter, to-treffs-regelen med troll, HUD, restart, en
 
 Vogn (løp opp rampen og over taket, eller bytt fil) og rullende tønne (ruller mot deg, pipelyd 1,5 s før). Tønner og vogner kommer ofte ut av sidegater på vanlig vei (ikke bro, gaffel, splitt eller innsnevring) og står i filen sin 1,2 s før du kommer. Store hindre (kasser) rett forfra = krasj; små = trollet. Veivalg (gaffel): filen kan byttes helt til veiene skilles; etter gaffelen går din vei over eller under den andre. Filen avgjør grenen; midtfilen går til siden du sist kom fra. Én gren har mynter og flere hindre.
 
-Hindrene kommer fra håndlagde mønstre i `config/chunk_layouts/*.tres` (3–6 per banetype, vanskelighet 1–5, se forklaringen øverst i `scripts/track/chunk_layout.gd`). DifficultyDirector velger mønster etter tid: 0–30 s lett, deretter lese (≤2) → press (opp til maks) → pause (bare mynter); maks øker med 1 hvert minutt opp til 5.
+Hindrene kommer fra håndlagde mønstre i `config/chunk_layouts/*.tres` (3–6 per banetype, vanskelighet 1–5, se forklaringen øverst i `scripts/track/chunk_layout.gd`). DifficultyDirector velger mønster etter tid: 0–30 s lett, deretter lese (≤2) → press (opp til maks) → pause (mynter og enkle hopp-/skli-hindre); maks øker med 1 hvert minutt opp til 5.
 
 2D-port (cyan): første etter ca. 3 min, så hvert 3.–5. min, i én fil, synlig 3 s før. Gjennom = svart skjerm «2D-ROM – 20–40 s» i 2 s, så videre i 60 % fart opp til full over 3 s. Annen fil = hopp over.
 
 Debugpanel (F1 / tre fingre): FPS, draw calls, udødelig, lås fart, tving banetype/hinder/vanskelighet, «Port nå», frø-felt (samme frø = samme bane). Valgene beholdes ved restart.
 
 Variasjon: kolonnene i hvert mønster stokkes hver gang, så hindrene havner i alle filer. Tønner og vogner fra sidegater kan rulle over flere filer før de stopper. Vogn med vegg (mørke planker foran) kan ikke klatres; rett forfra = krasj. Forhøyningen i delt vei kan ligge i hvilken som helst fil. Ny banetype «gap»: en ytterfil skiller seg ut fra veien (1,5–6 m ut, flatt eller hevet 1–3 m på stolper, varierende lengde), har 1–3 hull (kortere ved lav fart) og hopp-/skli-hindre, og kobler seg inn igjen. Sidesporet heves først når det har skilt seg helt ut, og er nede igjen før det svinger inn; over mellomrommet kan du ikke styre (du blir stående). Kanter under 1 m trår du opp på sidelengs; høyere kanter stopper deg uten treff, bare siden av en vogn er et treff. Etter et støt i siden sjangler du i 1,5 s (`stagger_time`), og filbytter går saktere imens. Vogner fra sidegater er lange vogner uten rampe som sperrer to filer; rett forfra = krasj.
+
+Fylde: før og gjennom sammenslåing kommer hopp-/skli-hindre i midtfilen, svinger er tomme bare 0,5 s i starten, og porter har 1,5 s tom vei på hver side. Under 5 % av løpet har ingenting de neste 2 sekundene (før: 16 %). Trollet følger filbytter på en myk fjær: det henger etter, svinger litt forbi og lener seg. Ytelse: bokser med varierende størrelse (hus, stolper, ramper, veistriper) deler én mesh, mynter gjenbrukes, og innholdet i nye bitene legges inn 12 noder per tick.
 
 ## Bygg
 Android (APK, debug-signert): `godot --headless --path . --export-debug Android build/VikingRunner.apk`

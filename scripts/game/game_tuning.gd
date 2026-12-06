@@ -38,7 +38,7 @@ extends Resource
 @export var safe_start_distance := 60.0
 @export var row_gap_seconds := 1.0
 @export var min_row_gap := 9.0
-@export var curve_clear := 1.0 ## s without obstacles at the start of a curve
+@export var curve_clear := 0.5 ## s without obstacles at the start of a curve
 @export var side_entry_chance := 0.6 ## barrels and carts that come out of a side street
 
 @export_group("Difficulty")
@@ -54,7 +54,7 @@ extends Resource
 @export var gate_interval_min := 180.0
 @export var gate_interval_max := 300.0
 @export var gate_show_ahead := 3.0 ## s
-@export var gate_clear := 2.0 ## s of empty track before and after a gate
+@export var gate_clear := 1.5 ## s of empty track before and after a gate
 @export var gate_room_time := 2.0 ## s the placeholder text is shown
 @export var gate_fade_time := 0.5
 @export var gate_resume_speed := 0.6 ## of normal speed, after the room

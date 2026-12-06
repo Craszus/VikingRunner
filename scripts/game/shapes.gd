@@ -19,6 +19,7 @@ static var _materials := {}
 static var _meshes := {}
 static var _glows := {}
 static var _two_sided := {}
+static var _coin_pool: Array[MeshInstance3D] = []
 
 
 static func material(color: Color) -> StandardMaterial3D:
@@ -62,6 +63,35 @@ static func box(size: Vector3, color: Color) -> MeshInstance3D:
 		mesh.material = material(color)
 		_meshes[key] = mesh
 	return _instance(_meshes[key])
+
+
+## A box of any size from one shared unit mesh, scaled. For sizes that vary
+## (lengths, heights): a mesh per size would mean a new GPU upload each time.
+static func sized_box(size: Vector3, color: Color, at: Transform3D) -> MeshInstance3D:
+	var node := box(Vector3.ONE, color)
+	node.transform = at * Transform3D(Basis.from_scale(size), Vector3.ZERO)
+	return node
+
+
+## A coin, reused from a pool when one is free.
+static func coin() -> MeshInstance3D:
+	if not _coin_pool.is_empty():
+		var node: MeshInstance3D = _coin_pool.pop_back()
+		node.visible = true
+		return node
+	return cylinder(0.3, 0.08, COIN)
+
+
+## Back to the pool; the caller has taken it out of the tree.
+static func return_coin(node: MeshInstance3D) -> void:
+	_coin_pool.append(node)
+
+
+## Coins outside the tree are not freed with it.
+static func free_coin_pool() -> void:
+	for node in _coin_pool:
+		node.free()
+	_coin_pool.clear()
 
 
 static func cylinder(radius: float, height: float, color: Color) -> MeshInstance3D:

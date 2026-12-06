@@ -70,6 +70,7 @@ var gap_in_from := 50.0 ## gap: where it starts to swing back in
 var holes: Array[Vector2] = [] ## gap: from/to offsets of the holes
 var _lane_width := 2.5
 var _content := Node3D.new()
+var _pending: Array = [] ## may hold nodes freed meanwhile, so untyped
 
 
 func setup(chunk_kind: String, lane_width: float) -> void:
@@ -184,9 +185,9 @@ func set_gap(drift_amount: float, height: float, in_from: float, hole_list: Arra
 	while post_at < length:
 		var h := floor_height(post_at, out)
 		if h > 0.4 and not in_hole(post_at, out):
-			var post := Shapes.box(Vector3(0.35, h, 0.35), Shapes.HOLE_EDGE.lightened(0.25))
-			post.transform = local_frame(post_at).translated_local(Vector3(outer.call(post_at), h * 0.5 - 0.02, 0.0))
-			_content.add_child(post)
+			var post := Shapes.sized_box(Vector3(0.35, h, 0.35), Shapes.HOLE_EDGE.lightened(0.25),
+					local_frame(post_at).translated_local(Vector3(outer.call(post_at), h * 0.5 - 0.02, 0.0)))
+			_attach(post)
 		post_at += 6.0
 
 
@@ -211,9 +212,9 @@ func set_high_lane(lane: int) -> void:
 	for i in 3:
 		var a := Vector3(x, floor_height(points[i], lane), -points[i])
 		var b := Vector3(x, floor_height(points[i + 1], lane), -points[i + 1])
-		var slab := Shapes.box(Vector3(2.3, 0.3, a.distance_to(b)), Shapes.LINE)
-		slab.transform = Transform3D(Basis.looking_at(b - a), (a + b) * 0.5 - Vector3(0.0, 0.15, 0.0))
-		_content.add_child(slab)
+		var slab := Shapes.sized_box(Vector3(2.3, 0.3, a.distance_to(b)), Shapes.LINE,
+				Transform3D(Basis.looking_at(b - a), (a + b) * 0.5 - Vector3(0.0, 0.15, 0.0)))
+		_attach(slab)
 
 
 ## Points the fork towards a branch. Can be changed until choose().
@@ -337,7 +338,7 @@ func add_gate(offset: float, lane: int, lane_width: float) -> void:
 	var node := ObstacleTypes.build("gate")
 	node.transform = local_frame(offset).translated_local(Vector3(x, 0.0, 0.0))
 	node.visible = false
-	_content.add_child(node)
+	_attach(node)
 	gate = {"s": start_s + offset, "lane": lane, "x": x, "node": node, "used": false}
 
 
@@ -353,7 +354,18 @@ func clear_content() -> void:
 	holes = []
 	gap_height = 0.0
 	obstacles.clear()
+	# Coins go back to the pool; everything else is freed.
+	var pooled := {}
+	for c in coins:
+		if c.node.get_parent() == _content:
+			_content.remove_child(c.node)
+		Shapes.return_coin(c.node)
+		pooled[c.node] = true
 	coins.clear()
+	for node in _pending:
+		if is_instance_valid(node) and node.get_parent() == null and not pooled.has(node) 				and not node.is_queued_for_deletion():
+			node.free()
+	_pending.clear()
 	chosen = false
 	side = -1
 	lean = -1.0
@@ -362,12 +374,34 @@ func clear_content() -> void:
 		child.queue_free()
 
 
+## Content nodes are queued and put in the tree a few per tick by
+## attach_some(), so building a chunk never lands in one frame.
+func _attach(node: Node3D) -> void:
+	_pending.append(node)
+
+
+## Puts up to `budget` queued nodes in the tree; returns what is left of it.
+func attach_some(budget: int) -> int:
+	while budget > 0 and not _pending.is_empty():
+		var node: Variant = _pending.pop_front()
+		if is_instance_valid(node) and node.get_parent() == null and not node.is_queued_for_deletion():
+			_content.add_child(node)
+			node.reset_physics_interpolation()
+			budget -= 1
+	return budget
+
+
+## Everything queued goes in now (tests, and a chunk the player is about to reach).
+func attach_all() -> void:
+	attach_some(1 << 30)
+
+
 func add_obstacle(obstacle_kind: String, offset: float, lane: int, lane_width: float) -> Dictionary:
 	var node := ObstacleTypes.build(obstacle_kind)
 	var x := lane_x_at(lane, lane_width, offset)
 	var base := floor_height(offset, lane) if lane == gap_side() and lane != 0 else 0.0
 	node.transform = local_frame(offset).translated_local(Vector3(x, base, 0.0))
-	_content.add_child(node)
+	_attach(node)
 	var o := {"base": base, "kind": obstacle_kind, "s": start_s + offset, "lane": lane, "x": x, "hit": false, "branch": side,
 		"node": node, "rolling": false, "warned": false, "enter": 0, "target_x": x, "from_x": x}
 	obstacles.append(o)
@@ -391,7 +425,7 @@ func enter_from_side(o: Dictionary, from: int, lane_width: float, beside := 0) -
 		o.half = lane_width * 0.5
 		o.target_x = (lane_x(o.lane, lane_width) + lane_x(beside, lane_width)) * 0.5
 		o.lanes = [o.lane, beside]
-	_content.add_child(o.node)
+	_attach(o.node)
 	_place_entering(o)
 	_add_street(offset, from, lane_width)
 
@@ -417,25 +451,24 @@ func _add_street(offset: float, from: int, lane_width: float) -> void:
 	var street_length := 18.0
 	var road := Shapes.box(Vector3(street_length, 0.02, street_width), Shapes.GROUND)
 	road.transform = frame.translated_local(Vector3(from * (edge + street_length * 0.5), -0.011, 0.0))
-	_content.add_child(road)
+	_attach(road)
 	for z: float in [-1.0, 1.0]:
 		var height := 4.0 + fmod(absf(offset * 7.3 + z * 3.1), 3.0)
-		var house := Shapes.box(Vector3(7.0, height, 4.0), Shapes.HOUSE)
 		var at := Vector3(from * (edge + 1.0 + 3.5), height * 0.5, z * (street_width * 0.5 + 2.2))
-		house.transform = frame.translated_local(at)
-		_content.add_child(house)
+		var house := Shapes.sized_box(Vector3(7.0, height, 4.0), Shapes.HOUSE, frame.translated_local(at))
+		_attach(house)
 		var roof := Shapes.box(Vector3(7.4, 0.4, 4.4), Shapes.ROOF)
 		roof.transform = frame.translated_local(at + Vector3(0.0, height * 0.5 + 0.2, 0.0))
-		_content.add_child(roof)
+		_attach(roof)
 
 
 func add_coin(offset: float, lane: int, lane_width: float, lift := 0.0) -> void:
-	var node := Shapes.cylinder(0.3, 0.08, Shapes.COIN)
+	var node := Shapes.coin()
 	var x := lane_x_at(lane, lane_width, offset)
 	var y := floor_height(offset, lane) + lift
 	node.transform = local_frame(offset).translated_local(Vector3(x, y + 0.8, 0.0))
 	node.rotate_object_local(Vector3.RIGHT, PI / 2.0)
-	_content.add_child(node)
+	_attach(node)
 	coins.append({"s": start_s + offset, "x": x, "y": y, "node": node, "taken": false, "branch": side})
 
 
@@ -506,9 +539,9 @@ func _make_road(points: Array, lane_width: float) -> Node3D:
 		var basis := Basis.looking_at(b - a)
 		for part: Array in [[0.0, lane_width * 3.0, 0.0, Shapes.GROUND],
 				[-lane_width * 0.5, 0.08, 0.01, Shapes.LINE], [lane_width * 0.5, 0.08, 0.01, Shapes.LINE]]:
-			var strip := Shapes.box(Vector3(part[1], 0.02, a.distance_to(b)), part[3])
 			var offset := Vector3(part[0], part[2] - 0.011, 0.0)
-			strip.transform = Transform3D(basis, (a + b) * 0.5 + offset)
+			var strip := Shapes.sized_box(Vector3(part[1], 0.02, a.distance_to(b)), part[3],
+					Transform3D(basis, (a + b) * 0.5 + offset))
 			road.add_child(strip)
 	add_child(road)
 	return road
@@ -549,4 +582,7 @@ func _add_strip(center_x: Callable, width: Callable, y: float, color: Color,
 	node.mesh = st.commit()
 	# Raised road is seen from below and the side too.
 	node.material_override = Shapes.two_sided(color) if lift.is_valid() else Shapes.material(color)
-	(parent if parent != null else self).add_child(node)
+	if parent == _content:
+		_attach(node)
+	else:
+		(parent if parent != null else self).add_child(node)
