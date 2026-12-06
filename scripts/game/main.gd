@@ -58,6 +58,10 @@ func _ready() -> void:
 	camera.far = 300.0
 	input.buffer_time = tuning.input_buffer
 	player.cross = _cross_fork
+	if DisplayServer.get_name() != "headless":
+		var updater := Updater.new()
+		updater.game = self
+		add_child(updater)
 	add_child(input)
 	input.restart_requested.connect(restart)
 	input.debug_requested.connect(func() -> void: debug_panel.visible = not debug_panel.visible)

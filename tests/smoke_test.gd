@@ -290,6 +290,9 @@ func _test_track_types() -> void:
 	_check(high_lanes.size() == 3, "high route in every lane")
 
 	_test_gap()
+	_check(Updater.is_newer("v0.6.10", "0.6.9") and not Updater.is_newer("v0.6.8", "0.6.8")
+		and not Updater.is_newer("v0.5.20", "0.6.1") and Updater.is_newer("v1.0", "0.9.9"),
+		"update check compares versions as numbers")
 
 	for way: int in [-1, 1]:
 		game = _run_to("fork", 80.0, way)

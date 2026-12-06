@@ -33,12 +33,12 @@ extends Resource
 @export_group("Camera held upright")
 ## Used instead of the camera values above when the screen is taller than wide.
 ## Can be tuned in the debug panel; the panel keeps its values in user://camera.cfg.
-@export var portrait_fov := 70.0 ## horizontal degrees
-@export var portrait_up := 5.0 ## m above the player
-@export var portrait_back := 3.5 ## m behind the player
-@export var portrait_look_ahead := 3.0 ## m ahead of the player that it aims at
-@export var portrait_shift := 0.2 ## share of half the screen the view is shifted down
-@export var portrait_side := 0.35 ## how much it follows the player sideways
+@export var portrait_fov := 40.0 ## horizontal degrees
+@export var portrait_up := 3.4 ## m above the player
+@export var portrait_back := 9.2 ## m behind the player
+@export var portrait_look_ahead := 14.2 ## m ahead of the player that it aims at
+@export var portrait_shift := 0.0 ## share of half the screen the view is shifted down
+@export var portrait_side := 1.0 ## how much it follows the player sideways
 @export_group("")
 
 @export_group("Track")
