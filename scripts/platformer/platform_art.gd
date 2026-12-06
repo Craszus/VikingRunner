@@ -375,36 +375,6 @@ static func crate() -> Node3D:
 	return root
 
 
-## A small, round, grumpy troll-ling with big eyes and little horns.
-static func enemy() -> Node3D:
-	var root := Node3D.new()
-	var mesh := CapsuleMesh.new()
-	mesh.radius = 0.4
-	mesh.height = 0.85
-	var body := _mesh_node(mesh, Color(0.36, 0.55, 0.42))
-	body.position.y = 0.42
-	var line := MeshInstance3D.new()
-	line.mesh = mesh
-	line.material_override = _outline_material()
-	line.scale = Vector3.ONE * 1.12
-	body.add_child(line)
-	root.add_child(body)
-	for x: float in [-0.15, 0.15]:
-		var eye := Shapes.cylinder(0.1, 0.05, Color.WHITE)
-		eye.rotation.x = PI / 2.0
-		eye.position = Vector3(x, 0.55, 0.39)
-		root.add_child(eye)
-		var pupil := Shapes.cylinder(0.05, 0.06, OUTLINE)
-		pupil.rotation.x = PI / 2.0
-		pupil.position = Vector3(x, 0.53, 0.42)
-		root.add_child(pupil)
-		var horn := _cone(0.07, 0.25, Color(0.9, 0.85, 0.7))
-		horn.position = Vector3(x * 1.6, 0.9, 0.0)
-		horn.rotation.z = -x * 2.0
-		root.add_child(horn)
-	return root
-
-
 ## A stone with a glowing rune on it.
 static func rune() -> Node3D:
 	var root := Node3D.new()

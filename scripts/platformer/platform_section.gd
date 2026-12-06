@@ -7,7 +7,6 @@ extends Node3D
 
 const SIZE := Vector2(0.7, 1.7) ## the player's box
 const CRATE := Vector2(0.98, 0.98)
-const ENEMY := Vector2(0.8, 0.8)
 
 var level: PlatformLevel
 var tuning: GameTuning
@@ -29,9 +28,12 @@ var _attack := 0.0
 var _drop := 0.0
 var _grab_wait := 0.0
 var _cut := false
+var _stun := 0.0 ## s without control after being hurt
+var _cool := 0.0 ## s until the axe can swing again
+var _swing := 0 ## counts axe swings, so each hits an enemy once
 
 var crates: Array[Dictionary] = [] ## {pos, start, vel_y, node}
-var enemies: Array[Dictionary] = [] ## {pos, dir, alive, node, squash}
+var enemies: Array[PlatformEnemy] = []
 var items: Array[Dictionary] = [] ## {pos, kind: "rune"/"coin", node, taken}
 var levers: Array[Dictionary] = [] ## {cell, gate: "G"/"K", node, pulled}
 var flags: Array[Dictionary] = [] ## {cell, node, on}
@@ -55,12 +57,14 @@ func setup(data: Dictionary, game_tuning: GameTuning, runner: Player) -> void:
 		add_child(node)
 		var at := Vector2(cell.x + 0.5, cell.y)
 		crates.append({"pos": at, "start": at, "vel_y": 0.0, "node": node})
-	for cell in level.find("e"):
-		var node := PlatformArt.enemy()
-		add_child(node)
-		# They start off walking away from you.
-		var away := 1 if cell.x >= start.x else -1
-		enemies.append({"pos": Vector2(cell.x + 0.5, cell.y), "dir": away, "alive": true, "node": node, "squash": 0.0})
+	for c: String in PlatformEnemy.KINDS:
+		for cell in level.find(c):
+			var kind: String = PlatformEnemy.KINDS[c]
+			var node := EnemyArt.build(kind)
+			add_child(node)
+			# They start off walking away from you.
+			var away := 1 if cell.x >= start.x else -1
+			enemies.append(PlatformEnemy.new(kind, Vector2(cell.x + 0.5, cell.y), away, node))
 	for c: String in ["r", "o"]:
 		for cell in level.find(c):
 			var node := PlatformArt.rune() if c == "r" else PlatformArt.coin()
@@ -111,6 +115,10 @@ func step(dt: float, input: Dictionary) -> String:
 	_attack = maxf(_attack - dt, 0.0)
 	_drop = maxf(_drop - dt, 0.0)
 	_grab_wait = maxf(_grab_wait - dt, 0.0)
+	_stun = maxf(_stun - dt, 0.0)
+	_cool = maxf(_cool - dt, 0.0)
+	if _stun > 0.0:
+		input = {} # knocked back: no control for a moment
 	_buffer = tuning.pf_jump_buffer if input.get("jump_pressed", false) else maxf(_buffer - dt, 0.0)
 	var dir := int(input.get("right", false)) - int(input.get("left", false))
 	if dir != 0:
@@ -144,6 +152,8 @@ func _step_move(dt: float, input: Dictionary, dir: int) -> void:
 			or (on_rope and not on_floor)):
 		climbing = true
 		vel = Vector2.ZERO
+		_coyote = 0.0
+		_buffer = 0.0
 		pos.x = floori(pos.x) + 0.5
 		if below and not body:
 			pos.y -= 0.15
@@ -175,6 +185,7 @@ func _step_move(dt: float, input: Dictionary, dir: int) -> void:
 			vel.y = jump_speed
 			_cut = false
 			Sound.play("jump")
+	# Letting go of jump early cuts a jump short (not bounces: they set _cut).
 	if not input.get("jump", false) and vel.y > jump_speed * tuning.pf_jump_cut and not _cut:
 		vel.y = jump_speed * tuning.pf_jump_cut
 		_cut = true
@@ -199,25 +210,39 @@ func _step_climb(dt: float, input: Dictionary, dir: int) -> void:
 	if input.get("jump_pressed", false):
 		climbing = false
 		_grab_wait = 0.3
+		_buffer = 0.0
+		_coyote = 0.0
+		_cut = true
 		vel = Vector2(dir * tuning.pf_run_speed, sqrt(2.0 * tuning.pf_gravity * tuning.pf_jump_height) * 0.75)
 		Sound.play("jump")
 		return
 	vel = Vector2(0.0, up * tuning.pf_climb_speed)
+	var before := pos
+	var on_rope := _on_rope()
 	var moved := level.move(pos, SIZE, vel, dt, crate_rects(), true, false)
 	pos = moved.pos
+	# Hands at the top of a rope: no higher.
+	if on_rope and up > 0 and not _on_rope():
+		pos = before
 	# Off the top or bottom, or stepped sideways off it: walking again.
-	var still := _climbable(_cell_of(0.4)) or _climbable(_cell_of(1.0))
+	var still := _climbable(_cell_of(0.4)) or _climbable(_cell_of(1.0)) or _on_rope()
 	if not still:
 		climbing = false
-		if up > 0:
+		if up > 0 and level.ladder(floori(pos.x), floori(pos.y - 0.5)):
 			pos.y = ceilf(pos.y - 0.01) # up onto the ladder top
 		vel = Vector2.ZERO
 	elif moved.floor and up < 0:
 		climbing = false
-	elif dir != 0 and not level.rope(floori(pos.x), floori(pos.y + 1.0)):
+	elif dir != 0 and up == 0 and not _on_rope() and level.grounded(pos, SIZE, crate_rects()):
+		# Steps off sideways only at the foot of a ladder.
 		climbing = false
 		_grab_wait = 0.2
 	on_floor = not climbing and level.grounded(pos, SIZE, crate_rects())
+
+
+## Hanging from a rope: the hands (where a rope is grabbed) are on it.
+func _on_rope() -> bool:
+	return level.rope(floori(pos.x), floori(pos.y + 1.2))
 
 
 func _step_crates(dt: float) -> void:
@@ -245,8 +270,10 @@ func _act() -> void:
 				PlatformArt.open(g)
 			Sound.play("gate")
 			return
-	if _attack <= 0.0:
+	if _attack <= 0.0 and _cool <= 0.0:
 		_attack = tuning.pf_attack_time
+		_cool = tuning.pf_attack_time + 0.15
+		_swing += 1
 		Sound.play("slide")
 
 
@@ -256,38 +283,39 @@ func _box() -> Rect2:
 
 func _step_world(dt: float) -> String:
 	var me := _box()
-	# Enemies walk to and fro, turning at walls and edges.
+	# Enemies: each behaves its own way (see PlatformEnemy). The axe hits
+	# what is in front of you, once per swing; landing on one stomps it.
+	var swing := Rect2(pos.x + (0.0 if facing > 0 else -1.4), pos.y + 0.3, 1.4, 1.3)
 	for e in enemies:
-		if not e.alive:
-			e.squash += dt
-			e.node.scale = Vector3(1.0 + e.squash * 3.0, maxf(0.05, 1.0 - e.squash * 6.0), 1.0)
-			e.node.visible = e.squash < 0.4
+		e.step(dt, self)
+		if not e.harmful():
 			continue
-		var ahead := Vector2i(floori(e.pos.x + e.dir * 0.5), floori(e.pos.y - 0.1))
-		var floor_ahead := level.solid(ahead.x, ahead.y) or level.one_way(ahead.x, ahead.y)
-		var moved := level.move(e.pos, ENEMY, Vector2(e.dir * tuning.pf_enemy_speed, -4.0), dt, crate_rects())
-		e.pos = moved.pos
-		if moved.wall != 0 or (moved.floor and not floor_ahead):
-			e.dir = -e.dir
-		e.node.position = Vector3(e.pos.x, e.pos.y, 0.0)
-		e.node.rotation.y = 0.35 * e.dir # mostly facing you, turned a little the way it walks
-		var r := Rect2(e.pos.x - ENEMY.x * 0.5, e.pos.y, ENEMY.x, ENEMY.y)
-		if _attack > 0.0:
-			var swing := Rect2(pos.x + (0.0 if facing > 0 else -1.4), pos.y + 0.3, 1.4, 1.3)
-			if swing.intersects(r):
-				_defeat(e)
-				continue
+		var r := e.rect()
+		if _attack > 0.0 and e.hit_swing != _swing and swing.intersects(r):
+			e.hit_swing = _swing
+			if e.take_hit(pos.x, false):
+				Sound.play("hit", 1.6)
+			else:
+				Sound.play("hit", 2.4) # clang off the shield
+				vel.x = -facing * 5.0
+				_stun = 0.15
+			continue
 		if me.intersects(r):
-			if vel.y < 0.0 and pos.y > e.pos.y + ENEMY.y * 0.4:
-				_defeat(e)
+			if vel.y < 0.0 and pos.y > e.pos.y + e.size.y * 0.5:
+				e.take_hit(pos.x, true)
+				Sound.play("hit", 1.6)
 				vel.y = sqrt(2.0 * tuning.pf_gravity * 1.2)
+				_cut = true
 			else:
 				_hurt_by(signf(pos.x - e.pos.x))
+		elif me.intersects(e.attack_rect()):
+			_hurt_by(e.dir)
 	# Spikes.
-	for cx in [floori(me.position.x + 0.05), floori(me.end.x - 0.05)]:
+	for cx in [floori(me.position.x + 0.2), floori(me.end.x - 0.2)]:
 		if level.at(cx, floori(pos.y + 0.2)) == "^":
 			_hurt_by(0.0)
 			vel.y = sqrt(2.0 * tuning.pf_gravity * 1.5)
+			_cut = true
 			break
 	# Runes and coins.
 	for item in items:
@@ -329,16 +357,13 @@ func _step_world(dt: float) -> String:
 	return ""
 
 
-func _defeat(e: Dictionary) -> void:
-	e.alive = false
-	Sound.play("hit", 1.6)
-
-
 func _hurt_by(from: float) -> void:
 	if _hurt > 0.0:
 		return
 	hearts -= 1
 	_hurt = tuning.pf_hurt_time
+	_stun = 0.25
+	_cut = true
 	climbing = false
 	vel = Vector2(from * 6.0, 7.0)
 	Sound.play("hit")

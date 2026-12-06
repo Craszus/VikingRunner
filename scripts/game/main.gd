@@ -130,7 +130,8 @@ func _warm_up_shaders() -> void:
 	var kinds: Array = ObstacleTypes.DATA.keys() + ["gate", "barrel_lying"]
 	for kind: String in kinds:
 		warm.add_child(ObstacleTypes.build(kind))
-	for node: Node3D in [PlatformArt.crate(), PlatformArt.enemy(), PlatformArt.rune(), PlatformArt.lever(),
+	for node: Node3D in [PlatformArt.crate(), EnemyArt.build("wolf"), EnemyArt.build("vette"),
+			EnemyArt.build("viking"), EnemyArt.build("draug"), PlatformArt.rune(), PlatformArt.lever(),
 			PlatformArt.flag(), PlatformArt.gate(), PlatformArt.axe(), PlatformArt.entrance("longhouse"),
 			PlatformArt.entrance("mound"), PlatformArt.entrance("portal")]:
 		warm.add_child(node)
@@ -412,6 +413,7 @@ func _open_room() -> void:
 	_place_room(0.0)
 	reset_physics_interpolation()
 	pad.visible = true
+	input.debug_touch = false
 	hud.show_title(_room.level.name.to_upper())
 	Sound.music("village")
 
@@ -422,6 +424,7 @@ func _close_room() -> void:
 	_room.queue_free()
 	_room = null
 	pad.visible = false
+	input.debug_touch = true
 	hud.show_platform(-1, 0, 0, 0)
 	_restore_theme()
 	track.visible = true

@@ -9,7 +9,8 @@ extends RefCounted
 ##   =  plank: jump up through it, stand on it, down + jump drops through
 ##   H  ladder (its top can be stood on)     |  hanging rope
 ##   ^  spikes                               C  crate you can push
-##   e  small enemy that walks to and fro    r  rune    o  coin
+##   w  wolf (e works too)   v  vette   V  rival viking   d  draug   (see PlatformEnemy)
+##   r  rune    o  coin
 ##   F  checkpoint                           S  start   X  way out
 ##   p  lever that opens every G gate        q  lever that opens every K gate
 ##   G K  gates: solid until their lever is pulled

@@ -49,7 +49,9 @@ func _ready() -> void:
 		button.texture_normal = _icon(spec[1], spec[2], false)
 		button.texture_pressed = _icon(spec[1], spec[2], true)
 		var shape := CircleShape2D.new()
-		shape.radius = spec[1] * 0.58 # a little past the drawn circle: easier to hit
+		# A little past the drawn circle, easier to hit; left and right nearly
+		# meet, so the thumb can roll from one to the other.
+		shape.radius = 92.0 if spec[0] in ["pf_left", "pf_right"] else spec[1] * 0.58
 		button.shape = shape
 		button.passby_press = spec[0] in ["pf_left", "pf_right", "pf_up", "pf_down"]
 		button.visibility_mode = TouchScreenButton.VISIBILITY_TOUCHSCREEN_ONLY
@@ -63,13 +65,18 @@ func _ready() -> void:
 ## 720 x 1280 layout, whichever way the phone is held).
 func _layout() -> void:
 	var size := get_viewport().get_visible_rect().size
-	var cross := Vector2(220.0, size.y - 200.0)
-	_put("pf_left", cross + Vector2(-125.0, 0.0))
-	_put("pf_right", cross + Vector2(125.0, 0.0))
-	_put("pf_up", cross + Vector2(0.0, -120.0))
-	_put("pf_down", cross + Vector2(0.0, 115.0))
-	_put("pf_jump", Vector2(size.x - 140.0, size.y - 170.0))
-	_put("pf_action", Vector2(size.x - 330.0, size.y - 110.0))
+	# Clear of the bottom edge (the phone's own gesture area).
+	var cross := Vector2(210.0, size.y - 250.0)
+	_put("pf_left", cross + Vector2(-100.0, 0.0))
+	_put("pf_right", cross + Vector2(100.0, 0.0))
+	_put("pf_up", cross + Vector2(0.0, -125.0))
+	_put("pf_down", cross + Vector2(0.0, 120.0))
+	_put("pf_jump", Vector2(size.x - 140.0, size.y - 210.0))
+	# Upright the screen is narrow: the axe goes above jump, away from the arrows.
+	if size.y > size.x:
+		_put("pf_action", Vector2(size.x - 140.0, size.y - 420.0))
+	else:
+		_put("pf_action", Vector2(size.x - 330.0, size.y - 150.0))
 
 
 func _put(action: String, centre: Vector2) -> void:

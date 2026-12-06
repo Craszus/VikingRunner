@@ -656,7 +656,7 @@ func _test_platformer() -> void:
 		pf.step(DT, {"right": true})
 	_check(pf.crates[0].pos.x > crate_x + 1.0 and pf.pos.x < pf.crates[0].pos.x, "walking into a crate pushes it")
 	# Stomping the enemy: dropped onto it from above.
-	var enemy: Dictionary = pf.enemies[0]
+	var enemy: PlatformEnemy = pf.enemies[0]
 	pf.pos = Vector2(enemy.pos.x, enemy.pos.y + 1.5)
 	pf.vel = Vector2.ZERO
 	var hearts := pf.hearts
@@ -678,13 +678,14 @@ func _test_platformer() -> void:
 	pf.queue_free()
 
 	pf = make.call(flat)
-	var e: Dictionary = pf.enemies[0]
+	var e: PlatformEnemy = pf.enemies[0]
 	pf.pos = Vector2(e.pos.x - 0.6, 1.0)
 	pf.step(DT, {})
 	_check(pf.hearts == tu.pf_hearts - 1, "walking into an enemy costs a heart")
 	pf.pos = Vector2(e.pos.x - 1.2, 1.0)
 	pf.facing = 1
 	pf._hurt = 0.0
+	pf._stun = 0.0
 	pf.step(DT, {"action_pressed": true})
 	pf.step(DT, {})
 	_check(not e.alive, "the axe beats an enemy in front")
@@ -722,6 +723,22 @@ func _test_platformer() -> void:
 	_check(pf.pos.y > 4.9 and not pf.climbing and pf.on_floor, "climbs a ladder up onto the loft (%.1f m)" % pf.pos.y)
 	pf.queue_free()
 
+	# Jumping off a ladder is a small hop, not a full jump.
+	pf = make.call(ladder)
+	pf.pos = Vector2(2.5, 1.0)
+	for i in 30:
+		pf.step(DT, {"up": true})
+	var hold_y := pf.pos.y
+	pf.step(DT, {"right": true, "jump": true, "jump_pressed": true})
+	var top := hold_y
+	for i in 60:
+		pf.step(DT, {"right": true, "jump": true})
+		top = maxf(top, pf.pos.y)
+	_check(top - hold_y < 1.6, "jumping off a ladder is a small hop (%.2f m)" % (top - hold_y))
+	pf.queue_free()
+
+	_test_enemies(make, tu)
+
 	for data: Dictionary in Levels.ALL:
 		var level := PlatformLevel.parse(data)
 		var problem := _unreachable(level)
@@ -745,6 +762,84 @@ func _test_platformer() -> void:
 	game._continue()
 	_check(game._room.hearts == tu.pf_hearts and game.state == "countdown", "continuing revives you in the section")
 	game.free()
+
+
+## Each enemy kind behaves its own way.
+func _test_enemies(make: Callable, tu: GameTuning) -> void:
+	var arena := """
+		#....................#
+		#....................#
+		#....................#
+		#.S..........X.......#
+		######################
+	"""
+	var put := func(kind: String, x: float, dir: int) -> Array:
+		var pf: PlatformSection = make.call(arena)
+		var e := PlatformEnemy.new(kind, Vector2(x, 1.0), dir, EnemyArt.build(kind))
+		pf.add_child(e.node)
+		pf.enemies.append(e)
+		pf.exit_cell = Vector2i(-50, -50)
+		return [pf, e]
+	# Wolf: sees you ahead, crouches, then lunges much faster than it walks.
+	var pair: Array = put.call("wolf", 12.5, -1)
+	var pf: PlatformSection = pair[0]
+	var wolf: PlatformEnemy = pair[1]
+	pf.pos = Vector2(8.5, 1.0)
+	var states := {}
+	var fastest := 0.0
+	for i in 60:
+		pf.step(DT, {})
+		states[wolf.state] = true
+		fastest = maxf(fastest, absf(wolf.vel.x))
+	_check(states.has("crouch") and states.has("lunge") and fastest > 6.0, "the wolf crouches, then lunges (%.1f m/s)" % fastest)
+	pf.queue_free()
+	# Vette: hops.
+	pair = put.call("vette", 12.5, 1)
+	pf = pair[0]
+	var vette: PlatformEnemy = pair[1]
+	var high := 0.0
+	for i in 120:
+		pf.step(DT, {})
+		high = maxf(high, vette.pos.y - 1.0)
+	_check(high > 0.5 and vette.alive, "the vette hops about (%.1f m up)" % high)
+	pf.queue_free()
+	# Viking: the shield blocks an axe from the front; open after his swing.
+	pair = put.call("viking", 10.5, -1)
+	pf = pair[0]
+	var viking: PlatformEnemy = pair[1]
+	pf.pos = Vector2(7.0, 1.0)
+	pf.facing = 1
+	pf.step(DT, {})
+	_check(viking.state == "chase", "the viking comes for you")
+	pf.pos = Vector2(viking.pos.x - 1.75, 1.0)
+	pf.step(DT, {"action_pressed": true})
+	_check(viking.hp == 2, "his shield blocks the axe from the front")
+	var swung := false
+	var hearts := pf.hearts
+	for i in 90:
+		pf.pos = Vector2(viking.pos.x - 1.3, 1.0)
+		pf.step(DT, {})
+		swung = swung or viking.state == "swing"
+		if viking.state == "rest":
+			break
+	_check(swung and pf.hearts < hearts, "he raises his axe and swings: it hurts")
+	pf._cool = 0.0
+	pf._attack = 0.0
+	pf._stun = 0.0
+	pf.step(DT, {"action_pressed": true})
+	_check(viking.hp == 1 and viking.alive, "after his swing he is open: one hit, one to go")
+	pf.queue_free()
+	# Draug: two hits make a heap of bones, and it gets up again.
+	pair = put.call("draug", 10.5, 1)
+	pf = pair[0]
+	var draug: PlatformEnemy = pair[1]
+	draug.take_hit(0.0, false)
+	draug.take_hit(0.0, false)
+	_check(draug.state == "bones" and not draug.harmful(), "the draug falls to a heap of bones")
+	for i in int(60 * (PlatformEnemy.BONES_TIME + 1.2)):
+		pf.step(DT, {})
+	_check(draug.harmful() and draug.hp == 2, "and gets up again")
+	pf.queue_free()
 
 
 ## Checks a level can be played through, roughly: places you can stand,

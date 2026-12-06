@@ -13,6 +13,7 @@ const KEYS := {
 	KEY_W: "jump", KEY_UP: "jump", KEY_SPACE: "jump", KEY_S: "slide", KEY_DOWN: "slide",
 }
 
+var debug_touch := true ## three fingers open the debug panel (off in the 2D sections, where you use three)
 var buffer_time := 0.15
 var _queue: Array[Dictionary] = []
 var _touch_start := Vector2.ZERO
@@ -54,7 +55,7 @@ func _unhandled_input(event: InputEvent) -> void:
 	elif event is InputEventScreenTouch:
 		if event.pressed:
 			_fingers[event.index] = true
-			if _fingers.size() == 3:
+			if _fingers.size() == 3 and debug_touch:
 				debug_requested.emit()
 		else:
 			_fingers.erase(event.index)
