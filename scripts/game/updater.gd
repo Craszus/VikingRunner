@@ -14,6 +14,7 @@ const APK := "user://update.apk"
 var _request := HTTPRequest.new()
 var _button := Button.new()
 var _version := Label.new()
+var _bar := ProgressBar.new() ## download progress, above the button; never takes touches
 var _apk_url := ""
 var _tag := ""
 var _download := HTTPRequest.new()
@@ -60,6 +61,19 @@ func _ready() -> void:
 	_button.grow_vertical = Control.GROW_DIRECTION_BEGIN
 	_button.pressed.connect(_on_pressed)
 	add_child(_button)
+
+	_bar.visible = false
+	_bar.custom_minimum_size = Vector2(420, 28)
+	_bar.max_value = 1.0
+	_bar.add_theme_font_size_override("font_size", 18)
+	_bar.mouse_filter = Control.MOUSE_FILTER_IGNORE
+	_bar.set_anchors_and_offsets_preset(Control.PRESET_CENTER_BOTTOM, Control.PRESET_MODE_MINSIZE, 130)
+	_bar.grow_horizontal = Control.GROW_DIRECTION_BOTH
+	_bar.grow_vertical = Control.GROW_DIRECTION_BEGIN
+	var fill := StyleBoxFlat.new()
+	fill.bg_color = Color(0.3, 0.8, 0.4)
+	_bar.add_theme_stylebox_override("fill", fill)
+	add_child(_bar)
 
 	add_child(_request)
 	_request.timeout = 10.0
@@ -117,9 +131,11 @@ func _on_answer(result: int, code: int, _headers: PackedStringArray, body: Packe
 func _process(_delta: float) -> void:
 	var run: RunState = game.run if game != null else null
 	_button.visible = not _apk_url.is_empty() and (run == null or run.over or run.time < 6.0)
+	# The bar stays up while it loads, also once the run is going.
+	_bar.visible = _state == "loading"
 	if _state == "loading":
 		var size := _download.get_body_size()
-		var done := _download.get_downloaded_bytes()
-		_button.text = "Laster ned %s … %d %%" % [_tag, 100 * done / size] if size > 0 			else "Laster ned %s …" % _tag
+		_bar.value = float(_download.get_downloaded_bytes()) / size if size > 0 else 0.0
+		_button.text = "Laster ned %s …" % _tag
 	elif _state == "ready":
 		_button.text = "Installer %s" % _tag
