@@ -5,6 +5,7 @@ extends Node3D
 var tuning: GameTuning
 var chunks: Array[Chunk] = []
 var rng := RandomNumberGenerator.new()
+const GROUND := "|ground" ## pool key of a chunk drawn as a path on the land
 const SPECIAL := ["bridge", "split", "merge", "fork", "gap_left", "gap_right"]
 ## Picked with equal chance; "gap" becomes gap_left or gap_right.
 const SPECIAL_PICKS := ["bridge", "split", "merge", "fork", "gap"]
@@ -26,6 +27,16 @@ const MOVE_LEAD := 0.4
 
 var forced_obstacle := "" ## debug: only place this obstacle
 var forced_kind := "" ## debug: spawn this kind (with straights between)
+var forced_env := "" ## debug: draw every chunk in this environment (see Envs)
+## Looks only: the stretches of country the run passes through. It has its
+## own random numbers, so the track itself is the same whatever is drawn.
+var plan: Envs.Plan
+var _art_seed := 0
+var _spawn_h := 0.0 ## height of the next chunk above the start of the run
+var _last_ground := false
+var _last_sides: Array = []
+var _water_floor := INF ## the level the water is measured from, see water_drop()
+var _water_s := 0.0
 var side_entry_chance := 0.6 ## barrels and carts that come out of a side street
 var director: DifficultyDirector
 var layouts := {} ## chunk kind -> Array of ChunkLayout
@@ -53,11 +64,14 @@ func setup(game_tuning: GameTuning, seed_value: int) -> void:
 	tuning = game_tuning
 	rng.seed = seed_value
 	director = DifficultyDirector.new(tuning, seed_value + 1)
+	plan = Envs.Plan.new(seed_value)
+	_art_seed = seed_value
 	side_entry_chance = tuning.side_entry_chance
 	next_gate_time = tuning.gate_first
 	_next_row_s = tuning.safe_start_distance
 	for kind: String in Chunk.KINDS:
 		_pool[kind] = []
+		_pool[kind + GROUND] = []
 		layouts[kind] = []
 	for layout in load_layouts():
 		for kind in layout.chunk_kinds:
@@ -71,14 +85,25 @@ func setup(game_tuning: GameTuning, seed_value: int) -> void:
 ## Builds one chunk of every kind (and every road a fork can show) before
 ## the run starts, so none has to be built while running.
 func _prebuild() -> void:
+	# Everything the environments draw is loaded now, not when the run first
+	# reaches a stretch of them.
+	GroundArt.material()
+	for piece: String in ["trestle", "trestle_far", "trestle_narrow", "trestle_top", "trestle_crane", "pier_bent",
+			"pier_narrow", "banner_post", "gallows", "rock", "cairn", "cliff", "pine", "pine_far", "big_pine", "log",
+			"stump", "bush", "tuft", "house", "frame", "cross_beam"]:
+		TrackArt.mesh(piece)
 	# Two of each, since two of a kind can be on the road at once.
+	# And of each as a plank deck and as a path on the land (little is built
+	# for those: the ground is made as the chunk is used).
 	for copy in 2:
 		for kind: String in Chunk.KINDS:
-			var chunk := Chunk.new()
-			chunk.setup(kind, tuning.lane_width)
-			if kind == "fork":
-				chunk.set_ramp(0.0)
-			_pool[kind].append(chunk)
+			for on_ground: bool in [false, true]:
+				var chunk := Chunk.new()
+				chunk.setup(kind, tuning.lane_width, on_ground)
+				chunk.pool_key = kind + (GROUND if on_ground else "")
+				if kind == "fork" and not on_ground:
+					chunk.set_ramp(0.0)
+				_pool[chunk.pool_key].append(chunk)
 
 
 ## Every layout in config/chunk_layouts.
@@ -99,7 +124,7 @@ func update(player_s: float, speed: float) -> void:
 		var old: Chunk = chunks.pop_front()
 		old.clear_content()
 		remove_child(old)
-		_pool[old.kind].append(old)
+		_pool[old.pool_key].append(old)
 	# Nothing can be built past a fork until the player has picked a branch.
 	# One chunk per tick at most, so the work never piles up into one frame,
 	# unless the road ahead is about to run out.
@@ -257,13 +282,37 @@ func _spawn(speed: float) -> void:
 	while _plan.size() < PLAN_AHEAD:
 		_plan.append(_pick_kind())
 	var kind: String = _plan.pop_front()
+	# The environment this chunk is drawn in: looks only.
+	plan.forced = forced_env
+	var stretch := plan.at(_next_s)
+	var env: String = stretch.env
+	var on_ground := Envs.is_ground(env)
+	var key := kind + (GROUND if on_ground else "")
 	var chunk: Chunk
-	if _pool[kind].is_empty():
+	if _pool[key].is_empty():
 		chunk = Chunk.new()
-		chunk.setup(kind, tuning.lane_width)
+		chunk.setup(kind, tuning.lane_width, on_ground)
+		chunk.pool_key = key
 	else:
-		chunk = _pool[kind].pop_back()
+		chunk = _pool[key].pop_back()
 	chunk.start_s = _next_s
+	chunk.base_h = _spawn_h
+	_spawn_h += Chunk.KINDS[kind].rise
+	chunk.set_env(env)
+	var sides: Array = []
+	if on_ground:
+		sides = Envs.DATA[env].sides.duplicate()
+		if stretch.water_side > 0:
+			sides.reverse()
+	chunk.art = {"seed": _art_seed, "sides_to": sides, "sides_from": _last_sides if _last_ground else sides,
+		# A rock face closes the land where a deck begins, and where the land
+		# of a fork (two paths wide) meets the narrower land after it.
+		"cap_start": on_ground and not chunks.is_empty() and (not _last_ground or chunks[-1].kind == "fork"),
+		"cap_end": on_ground and (kind == "fork" or not Envs.is_ground(plan.env_at(_next_s + chunk.length))),
+		# Deep in a foggy stretch nothing shows from further off than the fog reaches.
+		"far": Envs.DATA[env].look.fog_end + 45.0 if _next_s - stretch.from > 160.0 and Envs.DATA[env].look.fog_end < 200.0 else 0.0}
+	_last_ground = on_ground
+	_last_sides = sides
 	chunk.transform = _next_transform
 	add_child(chunk)
 	chunk.reset_physics_interpolation()
@@ -276,6 +325,31 @@ func _spawn(speed: float) -> void:
 	_since_fork = 0 if kind == "fork" else _since_fork + 1
 	if _since_fork > 4:
 		chunk.add_scenery(roundi(chunk.start_s))
+	chunk.dress()
+
+
+## How far under the road at s the water lies, for the scenery. Each
+## environment has its own depth (Envs.Plan.drop_at); ramps then lift the
+## road above that or bring it back. The level it is measured from follows
+## the lowest road built ahead, slowly, so the road never dips under water.
+func water_drop(s: float) -> float:
+	var here := chunk_at(s)
+	var h := here.base_h + here.local_frame(clampf(s - here.start_s, 0.0, here.length)).origin.y
+	var low := h
+	for i in range(_index_of(s), chunks.size()):
+		low = minf(low, chunks[i].base_h + minf(Chunk.KINDS[chunks[i].kind].rise, 0.0))
+	if _water_floor == INF:
+		_water_floor = low
+	else:
+		_water_floor = minf(move_toward(_water_floor, low, absf(s - _water_s) * 0.03), h)
+	_water_s = s
+	return h - _water_floor + plan.drop_at(s)
+
+
+## Sky, fog and light where the player is (see Envs.DATA.look).
+func look_at_s(s: float) -> Dictionary:
+	plan.forced = forced_env
+	return plan.look_at(s)
 
 
 ## Plans kinds ahead of spawning so a chunk knows what comes after it.

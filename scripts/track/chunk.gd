@@ -70,12 +70,23 @@ var _lane_width := 2.5
 var _content := Node3D.new()
 var _pending: Array = [] ## may hold nodes freed meanwhile, so untyped
 var _streets: Array[Vector2] = [] ## side streets: (offset, side), rails are open there
+## Looks only (see Envs): the environment this chunk is drawn in, whether it
+## is a path on the land instead of a plank deck, and how high above the
+## start of the run it begins. The game logic never reads these.
+var env := "trestle"
+var ground := false
+var base_h := 0.0
+var pool_key := ""
+var art := {} ## from the track: sides_from, sides_to, seed, cap_start, cap_end
+var _supports := {} ## "trestle"/"pier" -> nodes under the deck, shown in that environment
+var _jobs: Array[Callable] = [] ## the land still to be built, one piece per tick (attach_some)
 ## Plain road, where side streets can come in.
 const STREETS := ["straight", "left", "right", "ramp_up", "ramp_down"]
 
 
-func setup(chunk_kind: String, lane_width: float) -> void:
+func setup(chunk_kind: String, lane_width: float, on_ground := false) -> void:
 	_lane_width = lane_width
+	ground = on_ground
 	kind = chunk_kind
 	length = KINDS[kind].length
 	add_child(path)
@@ -198,7 +209,7 @@ func set_gap(drift_amount: float, height: float, in_from: float, hole_list: Arra
 	var deck := TrackArt.Batch.new("plank")
 	var beams := TrackArt.Batch.new("stringer")
 	var edges := TrackArt.Batch.new("cross_beam")
-	var trestles := TrackArt.Batch.new("trestle_narrow")
+	var trestles := TrackArt.Batch.new("trestle_narrow" if Envs.DATA[env].supports == "trestle" else "pier_narrow")
 	var posts := TrackArt.Batch.new("rail_post")
 	var ropes := TrackArt.Batch.new("rope")
 	var start := 0.0
@@ -308,6 +319,13 @@ func set_ramp(rise: float) -> void:
 	for way: int in [-1, 1]:
 		var stub_key := "stub %d %d" % [rise, way]
 		var exit_key := "exit %d" % way
+		if ground:
+			# The land past both branches is one piece, kept with the left one.
+			stub_key += " " + str(art.get("sides_to", ""))
+			if not _road_cache.has(stub_key):
+				_road_cache[stub_key] = _ground_stub(rise) if way < 0 else _empty_road()
+			if not _road_cache.has(exit_key):
+				_road_cache[exit_key] = _ground_exit(way)
 		if not _road_cache.has(stub_key):
 			lean = way
 			_road_cache[stub_key] = _make_road(_slope(local_frame(length).origin, rise), _lane_width)
@@ -336,6 +354,51 @@ func exit_points(way: int) -> Array[Vector3]:
 		point += Vector3(sin(angle), 0.0, -cos(angle)) * step_length
 		points.append(point)
 	return points
+
+
+func _empty_road() -> Node3D:
+	var road := Node3D.new()
+	add_child(road)
+	return road
+
+
+## Fork on the land: the path not taken ends in a rockfall among firs.
+func _ground_exit(way: int) -> Node3D:
+	var road := _empty_road()
+	var rng := _art_rng(way + 5)
+	var rocks := TrackArt.Batch.new("rock")
+	var pines := TrackArt.Batch.new("pine")
+	var end := Vector3(way * FORK_OFFSET, 0.0, -length)
+	for i in 9:
+		var at := end + Vector3(rng.randf_range(-4.2, 4.2), -0.2, rng.randf_range(-5.0, 1.5))
+		rocks.add(Transform3D(Basis(Vector3.UP, rng.randf() * TAU) * Basis.from_scale(Vector3.ONE * rng.randf_range(0.9, 1.9)), at))
+	for i in 4:
+		var at := end + Vector3(rng.randf_range(-4.0, 4.0), -0.3, rng.randf_range(-9.0, -3.0))
+		pines.add(Transform3D(Basis(Vector3.UP, rng.randf() * TAU) * Basis.from_scale(Vector3.ONE * rng.randf_range(0.8, 1.3)), at))
+	road.add_child(rocks.node())
+	road.add_child(pines.node())
+	return road
+
+
+## Fork on the land: the ground past the end of both branches, with the two
+## paths running on (and up or down the ramp that follows), until the real
+## track is built there.
+func _ground_stub(rise: float) -> Node3D:
+	var road := _empty_road()
+	var spec := _spec()
+	spec.from = length
+	spec.to = length + FORK_STUB
+	spec.coarse = 3.0
+	spec.cap_start = false
+	spec.cap_end = false
+	spec.sides_from = spec.sides_to
+	spec.frame = func(o: float) -> Transform3D:
+		return Transform3D(Basis.IDENTITY, Vector3(0.0, rise * smoothstep(0.0, 1.0, (o - length) / FORK_SLOPE_LENGTH), -o))
+	spec.apart = _const(FORK_OFFSET)
+	road.add_child(GroundArt.terrain(spec))
+	for node in GroundArt.dressing(spec, func(_o: float, _side: int, d: float) -> bool: return d > 9.0):
+		road.add_child(node)
+	return road
 
 
 func _make_exit(points: Array[Vector3], lane_width: float) -> Node3D:
@@ -470,6 +533,7 @@ func clear_content() -> void:
 		if is_instance_valid(node) and node.get_parent() == null and not pooled.has(node) 				and not node.is_queued_for_deletion():
 			node.free()
 	_pending.clear()
+	_jobs.clear()
 	chosen = false
 	side = -1
 	lean = -1.0
@@ -486,6 +550,13 @@ func _attach(node: Node3D) -> void:
 
 ## Puts up to `budget` queued nodes in the tree; returns what is left of it.
 func attach_some(budget: int) -> int:
+	# The land of a chunk far ahead is built a piece per tick, like its nodes
+	# are put in the tree: never all in one frame.
+	if not _jobs.is_empty() and budget > 0:
+		(_jobs.pop_front() as Callable).call()
+		if budget < (1 << 20):
+			return 0
+		return attach_some(budget)
 	while budget > 0 and not _pending.is_empty():
 		var node: Variant = _pending.pop_front()
 		if is_instance_valid(node) and node.get_parent() == null and not node.is_queued_for_deletion():
@@ -552,14 +623,16 @@ func _add_street(offset: float, from: int, lane_width: float) -> void:
 	var street_width := 4.5
 	var street_length := 18.0
 	var rng := _art_rng(int(offset * 10.0) + from)
-	# A crag beside the road carries the street and its houses.
-	_attach(TrackArt.piece("cliff", frame * Transform3D(Basis.from_scale(Vector3(10.5, 1.0, 10.5)),
-			Vector3(from * (edge + 0.8 + 10.5), -TrackArt.DECK - 0.02, 0.0))))
-	var along := frame * Transform3D(Basis(Vector3.UP, -from * PI * 0.5), Vector3(from * edge, 0.0, 0.0))
-	var deck := TrackArt.Batch.new("plank")
-	TrackArt.planks(deck, rng, func(o: float) -> Transform3D: return along.translated_local(Vector3(0.0, 0.0, -o)),
-			_const(0.0), _const(street_width), Callable(), 0.25, street_length, 2)
-	_attach(deck.node())
+	if not ground:
+		# A crag beside the road carries the street and its houses. (On the
+		# land the street is a flat strip of the ground itself: see dress().)
+		_attach(TrackArt.piece("cliff", frame * Transform3D(Basis.from_scale(Vector3(10.5, 1.0, 10.5)),
+				Vector3(from * (edge + 0.8 + 10.5), -TrackArt.DECK - 0.02, 0.0))))
+		var along := frame * Transform3D(Basis(Vector3.UP, -from * PI * 0.5), Vector3(from * edge, 0.0, 0.0))
+		var deck := TrackArt.Batch.new("plank")
+		TrackArt.planks(deck, rng, func(o: float) -> Transform3D: return along.translated_local(Vector3(0.0, 0.0, -o)),
+				_const(0.0), _const(street_width), Callable(), 0.25, street_length, 2)
+		_attach(deck.node())
 	var houses := TrackArt.Batch.new("house")
 	for z: float in [-1.0, 1.0]:
 		var size := 1.0 + fmod(absf(offset * 7.3 + z * 3.1), 3.0) * 0.1
@@ -627,11 +700,15 @@ func _art_rng(salt := 0) -> RandomNumberGenerator:
 ## them are the lane lines), beams under them, trestles down to the fjord and
 ## rope rails on the open edges. Built once per chunk and kept in the pool.
 func _build_ground(lane_width: float) -> void:
+	# On the land only a plank crossing is built of timber; the rest is the
+	# ground itself, made each time the chunk is used (dress()).
+	if ground and kind != "bridge":
+		return
 	var lw := lane_width
 	var rng := _art_rng(roundi(lean))
 	var deck := TrackArt.Batch.new("plank")
 	var beams := TrackArt.Batch.new("stringer")
-	var trestles := TrackArt.Batch.new("trestle")
+	var trestles: Array[Transform3D] = []
 	var posts := TrackArt.Batch.new("rail_post")
 	var ropes := TrackArt.Batch.new("rope")
 	var none := Callable()
@@ -688,7 +765,7 @@ func _build_ground(lane_width: float) -> void:
 		var at := step * 0.5
 		while at < length:
 			var wide: float = maxf(carried.call(at), 4.0) / TrackArt.TRESTLE_WIDTH
-			trestles.add(local_frame(at).translated_local(Vector3(centre, 0.0, 0.0))
+			trestles.append(local_frame(at).translated_local(Vector3(centre, 0.0, 0.0))
 					* Transform3D(Basis.from_scale(Vector3(wide, 1.0, 1.0)), Vector3.ZERO))
 			at += step
 		# Rails that never change. Plain road gets its rails with its content
@@ -701,10 +778,55 @@ func _build_ground(lane_width: float) -> void:
 						none, way, 2.0, length - 2.0)
 	else:
 		_fork_supports(trestles, posts, ropes, lw)
-	for batch: TrackArt.Batch in [deck, beams, trestles, posts, ropes]:
+	for batch: TrackArt.Batch in [deck, beams, posts, ropes]:
 		var node := batch.node()
 		if node != null:
 			add_child(node)
+	_add_supports(self, trestles)
+
+
+## Where the bents stand under plain road: offsets along the chunk.
+func _bent_offsets() -> Array[float]:
+	var result: Array[float] = []
+	var step := length / roundf(length / 13.0)
+	var at := step * 0.5
+	while at < length:
+		result.append(at)
+		at += step
+	return result
+
+
+## What carries the deck, at each of `places`: a timber tower for the
+## trestle bridge (a plain frame from afar) and piles for the pier. Both are
+## built, and set_env() shows the one that fits.
+func _add_supports(parent: Node3D, places: Array[Transform3D], far_only := false) -> void:
+	var kinds: Array = [["pier", "pier_bent", 0.0, 0.0]]
+	if not ground:
+		kinds.append(["trestle", "trestle_far", 0.0 if far_only else TrackArt.TRESTLE_LOD, 0.0])
+		if not far_only:
+			kinds.append(["trestle", "trestle", 0.0, TrackArt.TRESTLE_LOD])
+	for entry: Array in kinds:
+		var batch := TrackArt.Batch.new(entry[1])
+		for place in places:
+			batch.add(place)
+		var node := batch.node()
+		if node == null:
+			continue
+		node.visibility_range_begin = entry[2]
+		node.visibility_range_end = entry[3]
+		node.visible = Envs.DATA[env].supports == entry[0]
+		parent.add_child(node)
+		if not _supports.has(entry[0]):
+			_supports[entry[0]] = []
+		_supports[entry[0]].append(node)
+
+
+## Draws the chunk for an environment: what carries the deck changes with it.
+func set_env(new_env: String) -> void:
+	env = new_env
+	for name: String in _supports:
+		for node: Node3D in _supports[name]:
+			node.visible = Envs.DATA[env].supports == name
 
 
 ## Fork: the second branch only where it is clear of the first, so no plank
@@ -731,7 +853,7 @@ func _fork_bands(bands: Array, lines: Array, lw: float) -> void:
 
 ## Fork: one wide trestle while the branches touch, then one each; rails on
 ## the outside all the way and on the inside once the roads have parted.
-func _fork_supports(trestles: TrackArt.Batch, posts: TrackArt.Batch, ropes: TrackArt.Batch, lw: float) -> void:
+func _fork_supports(trestles: Array[Transform3D], posts: TrackArt.Batch, ropes: TrackArt.Batch, lw: float) -> void:
 	var way := signf(lean)
 	var none := Callable()
 	var at := 6.7
@@ -739,9 +861,9 @@ func _fork_supports(trestles: TrackArt.Batch, posts: TrackArt.Batch, ropes: Trac
 		var t := clampf((at - FORK_STEM) / FORK_BEND, 0.0, 1.0)
 		var apart := 2.0 * FORK_OFFSET * smoothstep(0.0, 1.0, t)
 		if apart > 9.0:
-			trestles.add(local_frame(at))
+			trestles.append(local_frame(at))
 		elif way < 0.0:
-			trestles.add(Transform3D(Basis.from_scale(Vector3((apart + lw * 3.0) / TrackArt.TRESTLE_WIDTH, 1.0, 1.0)),
+			trestles.append(Transform3D(Basis.from_scale(Vector3((apart + lw * 3.0) / TrackArt.TRESTLE_WIDTH, 1.0, 1.0)),
 					Vector3(0.0, 0.0, -at)))
 		at += 13.4
 	TrackArt.rail(posts, ropes, local_frame, _const(way * lw * 1.5), none, way, 2.0, length - 2.0)
@@ -751,6 +873,8 @@ func _fork_supports(trestles: TrackArt.Batch, posts: TrackArt.Batch, ropes: Trac
 ## Draws both branches. set_ramp() adds the road past them.
 func _build_fork(lane_width: float) -> void:
 	_lane_width = lane_width
+	if ground:
+		return
 	for branch: int in [-1, 1]:
 		lean = branch
 		_build_ground(lane_width)
@@ -760,7 +884,7 @@ func _build_fork(lane_width: float) -> void:
 ## Rope rails on plain road, open where a side street comes in. Called when
 ## the chunk has its content, each time it is used.
 func add_rails() -> void:
-	if not STREETS.has(kind):
+	if not STREETS.has(kind) or ground:
 		return
 	var posts := TrackArt.Batch.new("rail_post")
 	var ropes := TrackArt.Batch.new("rope")
@@ -780,19 +904,26 @@ func add_rails() -> void:
 ## Crags off to the sides, with firs and now and then a house: something
 ## near to run past. Only beside plain road, where nothing else is built.
 func add_scenery(salt: int) -> void:
-	if not STREETS.has(kind) and kind != "bridge":
+	if (not STREETS.has(kind) and kind != "bridge") or ground:
 		return
 	var rng := _art_rng(salt)
+	var low: bool = Envs.DATA[env].drop < 10.0
 	var crags := TrackArt.Batch.new("cliff")
 	var pines := TrackArt.Batch.new("pine")
 	var houses := TrackArt.Batch.new("house")
 	for way: float in [-1.0, 1.0]:
-		if rng.randf() < 0.3:
+		if rng.randf() < (0.3 if low else 0.08):
 			continue
 		var at := rng.randf_range(6.0, length - 14.0)
 		var half := Vector2(rng.randf_range(7.0, 13.0), rng.randf_range(7.0, 14.0))
-		var x := way * (23.0 + half.x + rng.randf_range(0.0, 14.0))
+		# The walls of the gorge stand nearer than the skerries by a pier.
+		var x := way * ((23.0 if low else 17.0) + half.x + rng.randf_range(0.0, 14.0 if low else 9.0))
 		var top := rng.randf_range(-12.0, 8.0)
+		if low:
+			# Skerries and low headlands in the fjord beside a pier.
+			top = rng.randf_range(-1.6, 4.0)
+		else:
+			top = rng.randf_range(-9.0, 13.0)
 		var place := local_frame(at).translated_local(Vector3(x, top, 0.0)) \
 				* Transform3D(Basis(Vector3.UP, rng.randf_range(-0.4, 0.4)), Vector3.ZERO)
 		crags.add(place * Transform3D(Basis.from_scale(Vector3(half.x, 1.0, half.y)), Vector3.ZERO),
@@ -837,16 +968,16 @@ func _far_road(points: Array, width: Callable, total: float) -> Node3D:
 		return Transform3D.IDENTITY
 	var road := Node3D.new()
 	var deck := TrackArt.Batch.new("plank")
-	var trestles := TrackArt.Batch.new("trestle")
+	var trestles: Array[Transform3D] = []
 	TrackArt.planks(deck, _art_rng(points.size()), frame, _const(0.0), width, Callable(), 0.0, total, 2)
 	var at := 5.0
 	while at < total:
 		var wide: float = width.call(at) / TrackArt.TRESTLE_WIDTH
 		if wide > 0.3:
-			trestles.add((frame.call(at) as Transform3D) * Transform3D(Basis.from_scale(Vector3(wide, 1.0, 1.0)), Vector3.ZERO))
+			trestles.append((frame.call(at) as Transform3D) * Transform3D(Basis.from_scale(Vector3(wide, 1.0, 1.0)), Vector3.ZERO))
 		at += 20.0
 	road.add_child(deck.node())
-	road.add_child(trestles.node())
+	_add_supports(road, trestles, true)
 	add_child(road)
 	return road
 
@@ -854,3 +985,145 @@ func _far_road(points: Array, width: Callable, total: float) -> Node3D:
 ## 0 at the bridge ends (3 lanes wide), 1 on the narrow part.
 func _bridge_blend(offset: float) -> float:
 	return clampf(minf(offset, length - offset) / TAPER, 0.0, 1.0)
+
+
+## ---- Environments: looks only -------------------------------------------
+
+## What the environment adds each time the chunk is used: on a deck, what
+## rises above it (portals and hoists on a trestle bridge, rune banners on a
+## pier); on the land, the ground itself and what grows beside the path.
+## Called after the chunk has its content, so side streets are known.
+func dress() -> void:
+	if ground:
+		_dress_ground()
+	else:
+		_dress_deck()
+
+
+func _dress_deck() -> void:
+	if kind == "fork":
+		return
+	var supports: String = Envs.DATA[env].supports
+	var rng := _art_rng(roundi(start_s) + 11)
+	var out := gap_side()
+	var batches := {}
+	var add := func(name: String, at: Transform3D, colour := Color.WHITE) -> void:
+		if not batches.has(name):
+			batches[name] = TrackArt.Batch.new(name)
+			batches[name].range_end = TrackArt.LOD_AT + 40.0
+		batches[name].add(at, colour)
+	var street_near := func(o: float, side: int, room: float) -> bool:
+		return _streets.any(func(st: Vector2) -> bool: return absf(st.x - o) < room and (side == 0 or int(st.y) == side))
+	var offsets := _bent_offsets()
+	if supports == "trestle":
+		# Only over plain road at its full width: nothing else stands there.
+		if not STREETS.has(kind) and kind != "bridge":
+			return
+		for i in offsets.size():
+			var o := offsets[i]
+			var wide := maxf(_width_at(o, _lane_width), 4.0) / TrackArt.TRESTLE_WIDTH
+			var place := local_frame(o) * Transform3D(Basis.from_scale(Vector3(wide, 1.0, 1.0)), Vector3.ZERO)
+			if (i + roundi(start_s / 10.0)) % 2 == 0:
+				if not street_near.call(o, 0, 6.0):
+					add.call("trestle_top", place)
+			else:
+				var side := -1 if rng.randf() < 0.5 else 1
+				if street_near.call(o, side, 6.0):
+					side = -side
+				if not street_near.call(o, side, 6.0):
+					add.call("trestle_crane", place if side > 0 else place * Transform3D(Basis(Vector3.UP, PI), Vector3.ZERO))
+	else:
+		# Tall posts with rune banners, and now and then a gallows with ropes,
+		# between the piles on alternate sides.
+		var step := length / maxf(offsets.size(), 1.0)
+		for i in offsets.size() * 2:
+			var o := offsets[i / 2] + step * 0.5 + rng.randf_range(-1.5, 1.5)
+			if o > length - 2.0:
+				continue
+			var side := -1 if i % 2 == 0 else 1
+			if out != 0:
+				side = -out
+				if i % 2 == 1:
+					continue
+			if street_near.call(o, side, 5.0) or rng.randf() < 0.15:
+				continue
+			var edge := _lane_width * 1.5 if out != 0 else _width_at(o, _lane_width) * 0.5
+			var at := local_frame(o).translated_local(Vector3(side * (edge + 0.95), 0.0, 0.0))
+			if side < 0:
+				at = at * Transform3D(Basis(Vector3.UP, PI), Vector3.ZERO)
+			at = at * Transform3D(Basis(Vector3.UP, rng.randf_range(-0.12, 0.12)), Vector3.ZERO)
+			if rng.randf() < 0.28:
+				add.call("gallows", at)
+			else:
+				add.call("banner_post", at, [Color.WHITE, Color(1.0, 0.9, 0.85), Color(0.9, 0.9, 0.95)][rng.randi() % 3])
+	for batch: TrackArt.Batch in batches.values():
+		_attach(batch.node())
+
+
+## How the land of this chunk is shaped (see GroundArt.Spec).
+func _spec() -> GroundArt.Spec:
+	var spec := GroundArt.Spec.new()
+	var lw := _lane_width
+	spec.frame = local_frame
+	spec.to = length
+	spec.s0 = start_s
+	spec.data = Envs.DATA[env]
+	spec.sides_to = art.get("sides_to", spec.data.sides)
+	spec.sides_from = art.get("sides_from", spec.sides_to)
+	spec.seed = art.get("seed", 0)
+	spec.cap_start = art.get("cap_start", false)
+	spec.cap_end = art.get("cap_end", false)
+	spec.far = art.get("far", 0.0)
+	spec.streets = _streets.duplicate()
+	var out := gap_side()
+	if kind == "bridge":
+		# A plank crossing over a stream bed (an inlet of the fjord by the shore).
+		spec.half = func(o: float, _side: int) -> float: return _width_at(o, lw) * 0.5
+		spec.dip = func(o: float) -> float:
+			return smoothstep(TAPER - 6.0, TAPER + 1.0, o) * smoothstep(TAPER - 6.0, TAPER + 1.0, length - o)
+	elif kind == "merge":
+		spec.half = func(o: float, _side: int) -> float: return _width_at(o, lw) * 0.5
+	elif out != 0:
+		# The lane that splits off is a plank walk over a gully beside the path.
+		var blend := func(o: float) -> float: return smoothstep(0.0, 6.0, o) * smoothstep(0.0, 6.0, length - o)
+		spec.half = func(o: float, side: int) -> float: return lerpf(lw * 1.5, lw * 0.5, blend.call(o)) if side == out else lw * 1.5
+		spec.gully = func(o: float, side: int) -> float: return blend.call(o) if side == out else 0.0
+	elif kind == "fork":
+		spec.frame = func(o: float) -> Transform3D: return Transform3D(Basis.IDENTITY, Vector3(0.0, 0.0, -o))
+		spec.apart = func(o: float) -> float:
+			return FORK_OFFSET * smoothstep(0.0, 1.0, clampf((o - FORK_STEM) / FORK_BEND, 0.0, 1.0))
+	return spec
+
+
+func _dress_ground() -> void:
+	var spec := _spec()
+	_jobs.append(func() -> void: _attach(GroundArt.terrain(spec)))
+	var out := gap_side()
+	var village := not gate.is_empty()
+	var clear := func(o: float, side: int, d: float) -> bool:
+		for street: Vector2 in _streets:
+			if int(street.y) == side and absf(street.x - o) < 9.0 and d < 19.0:
+				return false
+		if side == out and out != 0 and d < (40.0 if village else 24.0):
+			return false
+		if spec.dip.is_valid() and spec.dip.call(o) > 0.03:
+			return false
+		return true
+	_jobs.append(func() -> void:
+		for node in GroundArt.dressing(spec, clear):
+			_attach(node)
+		if spec.sides_to.has("forest"):
+			_attach(GroundArt.shafts(spec, Color(0.30, 0.30, 0.20))))
+	if kind == "merge":
+		# Boulders pinch the path down to one lane.
+		var rocks := TrackArt.Batch.new("rock")
+		var rng := _art_rng(roundi(start_s))
+		var o := 5.0
+		while o < length - 4.0:
+			for side: float in [-1.0, 1.0]:
+				var x := side * (_width_at(o, _lane_width) * 0.5 + rng.randf_range(0.9, 1.5))
+				if absf(x) < _lane_width * 1.5 + 1.0:
+					rocks.add(local_frame(o).translated_local(Vector3(x, -0.15, 0.0)) * Transform3D(
+							Basis(Vector3.UP, rng.randf() * TAU) * Basis.from_scale(Vector3.ONE * rng.randf_range(0.7, 1.2)), Vector3.ZERO))
+			o += rng.randf_range(2.2, 3.4)
+		_attach(rocks.node())

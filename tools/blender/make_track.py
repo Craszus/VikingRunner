@@ -204,7 +204,15 @@ def pole(m, pts, radii, tint, sides=7, wood=True, smooth=True, cap_ends=True, st
                        [(u0, v0)] * 3 if wood else None, away=mid)
 
 
+# Made rounder and painted by make_env.py since; still built here so the
+# random numbers the later pieces draw stay the same, but not written.
+SUPERSEDED = ("trestle", "trestle_narrow", "cliff", "rock", "pine", "pine_far")
+
+
 def export(name, m, merge=True):
+    if name in SUPERSEDED and not os.environ.get("MAKE_ENV"):
+        print("skipped %s (see make_env.py)" % name)
+        return
     for o in list(bpy.data.objects):
         bpy.data.objects.remove(o, do_unlink=True)
     for me in list(bpy.data.meshes):
@@ -255,7 +263,7 @@ def plank():
     m = Mesh()
     hl, hw, c = PLANK_LENGTH / 2, PLANK_WIDTH / 2, 0.03
     # The saw did not cut square: each corner sits a little off.
-    corners = [(-hl, -hw + 0.012), (hl - 0.02, -hw), (hl, hw - 0.015), (-hl + 0.025, hw)]
+    corners = [(-hl, -hw + 0.03), (hl - 0.05, -hw), (hl, hw - 0.04), (-hl + 0.035, hw - 0.008)]
     top = [V(x - math.copysign(c, x), y - math.copysign(c, y), 0.0) for x, y in corners]
     rim = [V(x, y, -c) for x, y in corners]
     low = [V(x, y, -PLANK_THICK) for x, y in corners]

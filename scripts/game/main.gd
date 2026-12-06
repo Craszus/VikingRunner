@@ -36,6 +36,7 @@ var _env: Environment
 var _sun: DirectionalLight3D
 var _env_saved := {}
 var scenery := Scenery.new()
+var _look := {}
 var _room_runes_found := 0 ## runes in this visit, for the summary at the way out
 var _camera_frame := Transform3D.IDENTITY
 var _troll_distance := 12.0
@@ -583,6 +584,7 @@ func _shift_origin() -> void:
 	if pos.length() < tuning.origin_shift_distance:
 		return
 	track.shift(pos)
+	scenery.shifted(pos)
 	_camera_frame.origin -= pos
 	_place(0.0)
 	reset_physics_interpolation()
@@ -595,7 +597,8 @@ func _place(delta: float) -> void:
 	_camera_frame.basis = _camera_frame.basis.slerp(frame.basis, weight).orthonormalized()
 	# Position stays locked to the player; only rotation and lane offset lag.
 	_camera_frame.origin = frame.origin
-	scenery.follow(frame.origin)
+	scenery.follow(frame.origin, track.water_drop(run.distance))
+	_apply_look(track.look_at_s(run.distance))
 	var t := _fit_camera(delta)
 	# Lane changes are followed only partly; on a lane that runs further out
 	# (side lane, village road) the camera centres on it, or it leaves the picture.
@@ -699,23 +702,30 @@ func _apply_view(t: float) -> void:
 		get_window().content_scale_size = base
 
 
+## Sky, fog and light of the environment the run is in (they turn into
+## each other where two meet).
+func _apply_look(look: Dictionary) -> void:
+	if look == _look:
+		return
+	_look = look
+	scenery.set_look(look)
+	_env.fog_light_color = look.fog
+	_env.fog_depth_begin = look.fog_begin
+	_env.fog_depth_end = look.fog_end
+	_env.ambient_light_color = look.ambient
+	_env.ambient_light_energy = look.ambient_energy
+	_sun.light_color = look.sun
+	_sun.light_energy = look.sun_energy
+
+
 func _build_environment() -> void:
-	# Golden hour by a fjord (docs/references): a peach horizon under a pale
-	# blue sky, a low warm sun, cool lilac shadows and soft mist far off.
+	# A cold misty morning by a fjord (docs/art_style.md): cool sky, mist and
+	# shadows all round, and a low warm sun on the track itself. The colours
+	# here are the start; every tick _apply_look() sets those of the
+	# environment the run is passing through (Envs.DATA.look).
 	var env := Environment.new()
 	_env = env
-	var sky_material := ProceduralSkyMaterial.new()
-	sky_material.sky_top_color = Color(0.36, 0.55, 0.8)
-	sky_material.sky_horizon_color = Color(0.93, 0.74, 0.58)
-	sky_material.energy_multiplier = 0.85
-	sky_material.sky_curve = 0.12
-	sky_material.ground_horizon_color = Color(0.9, 0.8, 0.7)
-	sky_material.ground_bottom_color = Color(0.45, 0.5, 0.6)
-	sky_material.sun_angle_max = 25.0
-	sky_material.sun_curve = 0.1
-	var sky := Sky.new()
-	sky.sky_material = sky_material
-	env.sky = sky
+	env.sky = scenery.sky()
 	env.background_mode = Environment.BG_SKY
 	env.background_color = Color(0.62, 0.75, 0.85)
 	env.ambient_light_source = Environment.AMBIENT_SOURCE_COLOR

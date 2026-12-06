@@ -49,6 +49,7 @@ static func build(kind: String) -> Node3D:
 	if MODELS.has(kind):
 		model = Props.model(MODELS[kind])
 		if model != null:
+			# The barrel is centred on its middle (it is also the lying one).
 			if kind == "barrel":
 				model.position.y = 0.45
 			root.add_child(model)
@@ -59,10 +60,9 @@ static func build(kind: String) -> Node3D:
 			var turner := Node3D.new()
 			turner.position.y = ROLL_RADIUS
 			root.add_child(turner)
+			# The barrel model stands upright; the log already lies along X.
 			if kind == "barrel_lying":
 				model.rotation.x = PI / 2.0
-			else:
-				model.rotation.z = PI / 2.0
 			turner.add_child(model)
 			return root
 	match kind:

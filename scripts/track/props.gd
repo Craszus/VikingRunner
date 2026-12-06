@@ -1,13 +1,42 @@
 class_name Props
-## Obstacle models made in Blender (tools/blender/make_props.py), drawn with the
-## game's toon material and a dark inverted-hull outline. Each model has one
-## mesh, shared by every copy.
+## Obstacle models made in Blender (tools/blender/make_props.py). Each model is
+## one mesh with one surface, shared by every copy, and all of them are drawn
+## with one material: the painted atlas textures/props_atlas.png, lit like the
+## hero, with a dark inverted-hull outline.
 
 const OUTLINE := Color(0.18, 0.1, 0.06)
 const OUTLINE_WIDTH := 0.025
+const PROP_OUTLINE_WIDTH := 0.016
+
+## The atlas times twice the vertex colour (0.5 leaves the paint as it is; the
+## models carry painted light there). One soft toon step, some light of its
+## own so the side towards the player holds its colours (the sun is ahead of
+## the runner), and a warm rim on the edges the sun catches.
+const PROP_SHADER := """
+shader_type spatial;
+uniform sampler2D atlas : source_color, filter_linear_mipmap_anisotropic, repeat_enable;
+uniform float fill = 0.16;
+uniform float rim = 0.45;
+uniform float lift = 1.0;
+
+void fragment() {
+	vec3 c = texture(atlas, UV).rgb * COLOR.rgb * 2.0 * lift;
+	ALBEDO = c;
+	ROUGHNESS = 1.0;
+	SPECULAR = 0.0;
+	EMISSION = c * fill;
+}
+
+void light() {
+	float ndl = dot(NORMAL, LIGHT);
+	float lit = smoothstep(-0.1, 0.25, ndl);
+	float edge = pow(1.0 - clamp(dot(NORMAL, VIEW), 0.0, 1.0), 3.0) * smoothstep(-0.5, 0.2, ndl);
+	DIFFUSE_LIGHT += (lit + edge * rim) * ATTENUATION * LIGHT_COLOR / PI;
+}
+"""
 
 static var _meshes := {}
-static var _materials := {}
+static var _prop_material: ShaderMaterial
 static var _outline: StandardMaterial3D
 
 
@@ -28,9 +57,9 @@ static func _load(name: String) -> Mesh:
 	if not ResourceLoader.exists(path):
 		return null
 	var scene: Node = (load(path) as PackedScene).instantiate()
-	# Rebuild with the toon materials, matched on the colours from Blender.
 	# Each part keeps where it sat in Blender: its node transform is baked in,
 	# so the model stands centred on the lane with its base on the planks.
+	# UVs and vertex colours are kept; the material is the shared one.
 	var mesh := ArrayMesh.new()
 	for found: MeshInstance3D in scene.find_children("*", "MeshInstance3D", true, false):
 		var source := found.mesh
@@ -52,23 +81,30 @@ static func _load(name: String) -> Mesh:
 					turned[n] = (turn * normals[n]).normalized()
 				arrays[Mesh.ARRAY_NORMAL] = turned
 			arrays[Mesh.ARRAY_TANGENT] = null
+			if arrays[Mesh.ARRAY_COLOR] == null:
+				# No painted light in the model: leave the paint as it is.
+				var plain := PackedColorArray()
+				plain.resize((arrays[Mesh.ARRAY_VERTEX] as PackedVector3Array).size())
+				plain.fill(Color(0.5, 0.5, 0.5))
+				arrays[Mesh.ARRAY_COLOR] = plain
 			mesh.add_surface_from_arrays(Mesh.PRIMITIVE_TRIANGLES, arrays)
-			var colour := Color.WHITE
-			var original := source.surface_get_material(i) as BaseMaterial3D
-			if original != null:
-				colour = original.albedo_color
-			mesh.surface_set_material(mesh.get_surface_count() - 1, material(colour))
+			mesh.surface_set_material(mesh.get_surface_count() - 1, prop_material())
 	scene.free()
 	return mesh
 
 
-## Toon material with the outline drawn behind it.
-static func material(colour: Color) -> StandardMaterial3D:
-	if not _materials.has(colour):
-		var m: StandardMaterial3D = Shapes.material(colour).duplicate()
-		m.next_pass = _outline_material()
-		_materials[colour] = m
-	return _materials[colour]
+## The one material of every prop: the atlas, with the outline drawn behind.
+static func prop_material() -> ShaderMaterial:
+	if _prop_material == null:
+		var shader := Shader.new()
+		shader.code = PROP_SHADER
+		_prop_material = ShaderMaterial.new()
+		_prop_material.shader = shader
+		_prop_material.set_shader_parameter("atlas", load("res://textures/props_atlas.png"))
+		var outline: StandardMaterial3D = _outline_material().duplicate()
+		outline.grow_amount = PROP_OUTLINE_WIDTH
+		_prop_material.next_pass = outline
+	return _prop_material
 
 
 static func _outline_material() -> StandardMaterial3D:

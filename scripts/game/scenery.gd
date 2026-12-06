@@ -1,106 +1,241 @@
 class_name Scenery
 extends Node3D
-## The world far around the runner (docs/references/runner_*.jpg): a fjord
-## far below the road, rings of cliffs with pines and snowy mountains on the
-## horizon. It follows the player, so it is always at the same distance, like
-## a sky; it keeps its own direction, so turning shows other mountains.
-## Painted in aerial colours itself, so the fog does not wash it away.
+## The world far around the runner (docs/references/runner_*.jpg, and
+## docs/art_style.md): painted, not modelled. A cool sky, a painted horizon
+## of blue-grey mountains, forest and mist on a wide cylinder
+## (textures/env/backdrop_*.png, tools/make_env_textures.py), calm dark water
+## that mirrors it, and soft bands of fog lying over the water.
+##
+## It follows the player, so it is always at the same distance, like a sky;
+## it keeps its own direction, so turning shows other mountains. Its origin
+## is the water level: follow() is told how far under the road that lies.
+## Each environment sets the colours through set_look() (Envs.DATA.look).
 
-const DEEP := Color(0.13, 0.34, 0.43)
-const WATER := Color(0.25, 0.47, 0.56)
-const FAR_WATER := Color(0.72, 0.78, 0.84)
-const SHEEN := Color(1.0, 0.86, 0.68)
-## Where the sun stands (main.gd points the light the other way).
-const SUN_AZIMUTH := deg_to_rad(-60.0)
+const RADIUS := 620.0
+## The painting: 120 degrees per source picture, the water line this far down.
+const BACKDROP_HEIGHT := 372.0
+const WATERLINE := 0.775
+## Where in the painting the glow of the sun is, and where the sun stands
+## (to the right of straight ahead; main.gd points the light the other way).
+const SUN_U := 0.167
+const SUN_ANGLE := deg_to_rad(30.0)
+
+const SKY_SHADER := "
+shader_type sky;
+uniform vec3 top : source_color;
+uniform vec3 horizon : source_color;
+void sky() {
+	COLOR = mix(horizon, top, pow(clamp(EYEDIR.y, 0.0, 1.0), 0.5));
+}
+"
+
+const BACKDROP_SHADER := "
+shader_type spatial;
+render_mode unshaded, fog_disabled, cull_disabled;
+uniform sampler2D tex_a : source_color, filter_linear_mipmap, repeat_enable;
+uniform sampler2D tex_b : source_color, filter_linear_mipmap, repeat_enable;
+uniform float mix_ab = 0.0;
+uniform float veil = 0.0;
+uniform vec3 veil_color : source_color;
+uniform vec3 top : source_color;
+uniform vec3 horizon : source_color;
+varying vec3 dir;
+void vertex() {
+	dir = (MODEL_MATRIX * vec4(VERTEX, 1.0)).xyz - CAMERA_POSITION_WORLD;
+}
+void fragment() {
+	vec3 c = texture(tex_a, UV).rgb;
+	if (mix_ab > 0.001) {
+		c = mix(c, texture(tex_b, UV).rgb, mix_ab);
+	}
+	// The top of the painting melts into the sky behind it.
+	vec3 sky = mix(horizon, top, pow(clamp(normalize(dir).y, 0.0, 1.0), 0.5));
+	c = mix(sky, c, smoothstep(0.0, 0.3, UV.y));
+	ALBEDO = mix(c, veil_color, veil);
+}
+"
+
+const WATER_SHADER := "
+shader_type spatial;
+render_mode unshaded, fog_disabled, cull_disabled;
+uniform sampler2D backdrop : source_color, filter_linear, repeat_enable;
+uniform sampler2D ripple : filter_linear_mipmap, repeat_enable;
+uniform vec3 deep : source_color;
+uniform vec3 far_colour : source_color;
+uniform vec3 veil_color : source_color;
+uniform float veil = 0.0;
+uniform vec2 travel;
+uniform float sun_u;
+uniform float sun_angle;
+uniform float waterline;
+uniform float height_over_radius;
+varying vec3 world;
+void vertex() {
+	world = (MODEL_MATRIX * vec4(VERTEX, 1.0)).xyz;
+}
+void fragment() {
+	vec3 v = world - CAMERA_POSITION_WORLD;
+	float dist = length(v.xz);
+	vec3 d = v / max(length(v), 0.001);
+	vec2 p = world.xz + travel;
+	float r1 = texture(ripple, p * 0.011 + TIME * vec2(0.005, 0.003)).r;
+	float r2 = texture(ripple, p * 0.029 - TIME * vec2(0.004, 0.006)).g;
+	float rip = r1 + r2 - 1.0;
+	// The painted horizon mirrored in the water, a little broken by ripples.
+	float u = (atan(d.x, -d.z) - sun_angle) / TAU + sun_u + rip * 0.004;
+	float up = -d.y / max(length(d.xz), 0.001);
+	float vv = waterline - (up + rip * 0.03) / height_over_radius;
+	vec3 mirror = textureLod(backdrop, vec2(u, clamp(vv, 0.3, waterline - 0.004)), 3.0).rgb;
+	float graze = pow(1.0 - clamp(-d.y, 0.0, 1.0), 9.0);
+	vec3 c = mix(deep, mirror * 0.8 + deep * 0.15, graze * 0.9);
+	// Lighter where the sky looks back, away from straight down.
+	c = mix(c, far_colour, pow(1.0 - clamp(-d.y, 0.0, 1.0), 3.0) * 0.22);
+	// Long soft streaks of light on the swell.
+	c = mix(c, far_colour, smoothstep(0.18, 0.55, rip) * 0.16 * (0.3 + graze));
+	c = mix(c, far_colour, smoothstep(200.0, 600.0, dist) * 0.85);
+	ALBEDO = mix(c, veil_color, veil * 0.7);
+}
+"
+
+const MIST_SHADER := "
+shader_type spatial;
+render_mode unshaded, fog_disabled, cull_disabled, depth_draw_never;
+uniform sampler2D noise : filter_linear_mipmap, repeat_enable;
+uniform vec3 colour : source_color;
+uniform float amount = 0.5;
+void fragment() {
+	float n = texture(noise, UV + vec2(TIME * 0.0015, 0.0)).r;
+	float m = texture(noise, UV * vec2(2.3, 1.0) - vec2(TIME * 0.0022, 0.3)).g;
+	float band = sin(clamp(UV.y, 0.0, 1.0) * PI);
+	ALBEDO = colour;
+	ALPHA = amount * COLOR.r * band * band * smoothstep(0.25, 0.85, n * 0.6 + m * 0.6);
+}
+"
+
+var _sky := ShaderMaterial.new()
+var _backdrop := ShaderMaterial.new()
+var _water := ShaderMaterial.new()
+var _mist := ShaderMaterial.new()
+var _textures := {}
+var _travel := Vector2.ZERO
+var _look := {}
 
 
-func build(seed_value: int) -> void:
-	var rng := RandomNumberGenerator.new()
-	rng.seed = seed_value * 13 + 7
-	add_child(_water())
-	# Far mountains, pale and blue, with snow; nearer wooded hills, darker.
-	# All beyond the road ahead (about 250 m of track is built), so the road
-	# never runs into a mountain. One draw call per kind (TrackArt.Batch).
-	var peaks := TrackArt.Batch.new("mountain", true)
-	var hills := TrackArt.Batch.new("hill", true)
-	var pines := TrackArt.Batch.new("pine_far", true)
-	_ring(rng, peaks, null, 30, 460.0, 540.0, Vector2(90.0, 190.0), Vector2(0.7, 1.05), 0.42)
-	_ring(rng, peaks, null, 24, 360.0, 420.0, Vector2(45.0, 95.0), Vector2(0.8, 1.2), 0.27)
-	_ring(rng, hills, pines, 24, 270.0, 320.0, Vector2(18.0, 42.0), Vector2(1.1, 1.8), 0.1)
-	for batch: TrackArt.Batch in [peaks, hills, pines]:
-		var node := batch.node()
-		node.cast_shadow = GeometryInstance3D.SHADOW_CASTING_SETTING_OFF
+func build(_seed_value: int) -> void:
+	_backdrop.shader = _shader(BACKDROP_SHADER)
+	_water.shader = _shader(WATER_SHADER)
+	_mist.shader = _shader(MIST_SHADER)
+	var ripple: Texture2D = load("res://textures/env/mist.png")
+	_water.set_shader_parameter("ripple", ripple)
+	_water.set_shader_parameter("sun_u", SUN_U)
+	_water.set_shader_parameter("sun_angle", SUN_ANGLE)
+	_water.set_shader_parameter("waterline", WATERLINE)
+	_water.set_shader_parameter("height_over_radius", BACKDROP_HEIGHT / RADIUS)
+	_mist.set_shader_parameter("noise", ripple)
+	add_child(_instance(_disc(900.0), _water))
+	# The painting stands on the water all round.
+	var top := BACKDROP_HEIGHT * WATERLINE
+	add_child(_instance(_wall(RADIUS, top, top - BACKDROP_HEIGHT, 48, 1.0, 1.0), _backdrop))
+	# Fog over the water, in rings at several distances: [radius, height,
+	# times the noise repeats round, strength].
+	for ring: Array in [[150.0, 20.0, 5.0, 0.5], [270.0, 38.0, 4.0, 0.8], [430.0, 70.0, 3.0, 1.0]]:
+		var node := _instance(_wall(ring[0], ring[1], -1.0, 40, ring[2], ring[3]), _mist)
 		add_child(node)
-	# Low mist over the water.
-	var mist := MeshInstance3D.new()
-	var mist_plane := PlaneMesh.new()
-	mist_plane.size = Vector2(1200.0, 1200.0)
-	mist.mesh = mist_plane
-	var mist_material := Shapes.glow(Color(0.97, 0.9, 0.84), 0.14).duplicate() as StandardMaterial3D
-	mist_material.disable_fog = true
-	mist.material_override = mist_material
-	mist.position.y = -24.0
-	add_child(mist)
+	set_look(Envs.FJORD_LOOK)
 
 
-## The fjord: deep and green-blue below the road, paling into the mist far
-## off, with the low sun on it to one side.
-func _water() -> MeshInstance3D:
-	var st := SurfaceTool.new()
-	st.begin(Mesh.PRIMITIVE_TRIANGLES)
-	var rings: Array = [[0.0, DEEP], [70.0, WATER], [190.0, WATER.lerp(FAR_WATER, 0.55)], [420.0, FAR_WATER], [900.0, FAR_WATER]]
-	var sides := 28
-	var sun := Vector2(cos(SUN_AZIMUTH), sin(SUN_AZIMUTH))
-	for r in rings.size() - 1:
-		for k in sides:
-			var corners: Array = []
-			for pair: Array in [[r, k], [r + 1, k], [r + 1, k + 1], [r, k + 1]]:
-				var radius: float = rings[pair[0]][0]
-				var angle: float = TAU * float(pair[1]) / sides
-				var dir := Vector2(cos(angle), sin(angle))
-				var colour: Color = rings[pair[0]][1]
-				# A warm sheen towards the sun.
-				var sheen := pow(maxf(dir.dot(sun), 0.0), 6.0) * clampf(radius / 200.0, 0.0, 1.0)
-				corners.append([Vector3(dir.x * radius, 0.0, dir.y * radius), colour.lerp(SHEEN, sheen * 0.75)])
-			for i: int in [0, 2, 1, 0, 3, 2]:
-				st.set_color(corners[i][1])
-				st.add_vertex(corners[i][0])
+## The sky that goes with the scenery, for the WorldEnvironment.
+func sky() -> Sky:
+	_sky.shader = _shader(SKY_SHADER)
+	var result := Sky.new()
+	result.sky_material = _sky
+	result.radiance_size = Sky.RADIANCE_SIZE_32
+	result.process_mode = Sky.PROCESS_MODE_QUALITY
+	return result
+
+
+## Colours of sky, horizon, water and mist (see Envs.DATA.look).
+func set_look(look: Dictionary) -> void:
+	if look == _look:
+		return
+	_look = look
+	for m: ShaderMaterial in [_sky, _backdrop]:
+		m.set_shader_parameter("top", look.sky_top)
+		m.set_shader_parameter("horizon", look.sky_horizon)
+	_backdrop.set_shader_parameter("tex_a", _texture(look.backdrop))
+	_backdrop.set_shader_parameter("tex_b", _texture(look.get("backdrop_b", look.backdrop)))
+	_backdrop.set_shader_parameter("mix_ab", look.get("backdrop_mix", 0.0) if look.get("backdrop_b", look.backdrop) != look.backdrop else 0.0)
+	_backdrop.set_shader_parameter("veil", look.veil)
+	_backdrop.set_shader_parameter("veil_color", look.fog)
+	_water.set_shader_parameter("backdrop", _texture(look.backdrop))
+	_water.set_shader_parameter("deep", look.water_deep)
+	_water.set_shader_parameter("far_colour", look.water_far)
+	_water.set_shader_parameter("veil", look.veil)
+	_water.set_shader_parameter("veil_color", look.fog)
+	_mist.set_shader_parameter("colour", look.mist)
+	_mist.set_shader_parameter("amount", look.mist_amount)
+
+
+## Keeps the scenery around the player, the water `drop` metres below.
+func follow(at: Vector3, drop := 32.0) -> void:
+	var to := Vector3(at.x, at.y - drop, at.z)
+	global_position = to
+	_water.set_shader_parameter("travel", _travel)
+
+
+## The world was moved by -offset to keep numbers small: the ripples stay put.
+func shifted(offset: Vector3) -> void:
+	_travel += Vector2(offset.x, offset.z)
+
+
+func _texture(name: String) -> Texture2D:
+	if not _textures.has(name):
+		_textures[name] = load("res://textures/env/backdrop_%s.png" % name)
+	return _textures[name]
+
+
+func _shader(code: String) -> Shader:
+	var shader := Shader.new()
+	shader.code = code
+	return shader
+
+
+func _instance(mesh: Mesh, material: Material) -> MeshInstance3D:
 	var node := MeshInstance3D.new()
-	node.mesh = st.commit()
-	var m := StandardMaterial3D.new()
-	m.shading_mode = BaseMaterial3D.SHADING_MODE_UNSHADED
-	m.vertex_color_use_as_albedo = true
-	m.vertex_color_is_srgb = true
-	m.disable_fog = true
-	m.cull_mode = BaseMaterial3D.CULL_DISABLED
-	node.material_override = m
-	node.position.y = -32.0
+	node.mesh = mesh
+	node.material_override = material
+	node.cast_shadow = GeometryInstance3D.SHADOW_CASTING_SETTING_OFF
+	node.extra_cull_margin = 2000.0
 	return node
 
 
-## Keeps the scenery around the player, the water a fixed way below.
-func follow(at: Vector3) -> void:
-	global_position = Vector3(at.x, at.y, at.z)
+func _disc(radius: float) -> ArrayMesh:
+	var st := SurfaceTool.new()
+	st.begin(Mesh.PRIMITIVE_TRIANGLES)
+	var sides := 24
+	for k in sides:
+		var a := TAU * k / sides
+		var b := TAU * (k + 1) / sides
+		st.add_vertex(Vector3.ZERO)
+		st.add_vertex(Vector3(cos(b), 0.0, sin(b)) * radius)
+		st.add_vertex(Vector3(cos(a), 0.0, sin(a)) * radius)
+	return st.commit()
 
 
-func _ring(rng: RandomNumberGenerator, peaks: TrackArt.Batch, pines: TrackArt.Batch, count: int, near: float,
-		far: float, tall: Vector2, wide: Vector2, haze: float) -> void:
-	for i in count:
-		var angle := TAU * (i + rng.randf() * 0.6) / count
-		var dist := rng.randf_range(near, far)
-		var height := rng.randf_range(tall.x, tall.y) + 34.0
-		var radius := height * rng.randf_range(wide.x, wide.y)
-		var base := Vector3(cos(angle) * dist, -34.0, sin(angle) * dist)
-		var turn := Basis(Vector3.UP, rng.randf() * TAU)
-		peaks.add(Transform3D(turn * Basis.from_scale(Vector3(radius, height, radius)), base),
-				Color.WHITE.darkened(rng.randf() * 0.1), Vector2.ZERO, haze + rng.randf() * 0.08)
-		if pines == null:
-			continue
-		for p in 14:
-			# Up the slope, which is about a cone.
-			var out := rng.randf_range(0.3, 0.95)
-			var around := rng.randf() * TAU
-			var at := base + Vector3(cos(around), 0.0, sin(around)) * radius * out * 0.8
-			at.y += height * (1.0 - out) * 0.8
-			var size := rng.randf_range(1.3, 2.4)
-			pines.add(Transform3D(Basis.from_scale(Vector3(size, size, size)), at), Color.WHITE, Vector2.ZERO, haze)
+## A wall all round at `radius`, from `bottom` up to `top`. u runs once
+## round, to the right as seen from the middle, with SUN_U towards the sun,
+## times `repeats`; v is 0 at the top. The colour's red is `strength`.
+func _wall(radius: float, top: float, bottom: float, sides: int, repeats: float, strength: float) -> ArrayMesh:
+	var st := SurfaceTool.new()
+	st.begin(Mesh.PRIMITIVE_TRIANGLES)
+	st.set_color(Color(strength, strength, strength))
+	for k in sides:
+		var corners: Array = []
+		for pair: Array in [[k, top, 0.0], [k + 1, top, 0.0], [k + 1, bottom, 1.0], [k, bottom, 1.0]]:
+			var u := float(pair[0]) / sides
+			var angle := SUN_ANGLE + (u - SUN_U) * TAU
+			corners.append([Vector3(sin(angle) * radius, pair[1], -cos(angle) * radius), Vector2(u * repeats, pair[2])])
+		for i: int in [0, 1, 2, 0, 2, 3]:
+			st.set_uv(corners[i][1])
+			st.add_vertex(corners[i][0])
+	return st.commit()

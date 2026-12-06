@@ -30,6 +30,7 @@ static func apply_saved(run_state: RunState, track_node: Track) -> void:
 	run_state.invincible = saved.get("invincible", run_state.invincible)
 	track_node.forced_kind = saved.get("kind", track_node.forced_kind)
 	track_node.forced_obstacle = saved.get("obstacle", track_node.forced_obstacle)
+	track_node.forced_env = saved.get("env", track_node.forced_env)
 
 
 ## Puts saved upright camera values over the tuning file's.
@@ -90,6 +91,9 @@ func setup(main: Node) -> void:
 	_choice(box, "Tilfeldig bane", Chunk.KINDS.keys(), track.forced_kind, func(value: String) -> void:
 		track.forced_kind = value
 		saved.kind = value)
+	_choice(box, "Miljø: fra frø", Envs.DATA.keys(), track.forced_env, func(value: String) -> void:
+		track.forced_env = value
+		saved.env = value)
 	_choice(box, "Tilfeldig hinder", ObstacleTypes.DATA.keys(), track.forced_obstacle, func(value: String) -> void:
 		track.forced_obstacle = value
 		saved.obstacle = value)

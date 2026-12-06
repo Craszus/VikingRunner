@@ -20,6 +20,8 @@ const HOUSE_SIZE := Vector3(6.0, 4.5, 4.4)
 ## Further off than this (to the middle of a chunk) the deck is a plain strip
 ## and rails are left out: single planks and posts are under a pixel there.
 const LOD_AT := 135.0
+## Nearer than this a trestle is the whole tower, further off one plain frame.
+const TRESTLE_LOD := 85.0
 const FAR_DECK := Color(0.55, 0.46, 0.37)
 
 ## Weathered planks: mostly grey-brown, some warmer, a few dark or pale.
@@ -33,12 +35,23 @@ const SHADER := "
 shader_type spatial;
 render_mode diffuse_toon, specular_disabled;
 uniform sampler2D wood : source_color, filter_linear_mipmap_anisotropic, repeat_enable;
+// Deck planks only (the copy's custom w is 1): where on the plank, and its
+// half size, in metres. Zero for everything else.
+varying vec4 plank;
 void vertex() {
 	UV += INSTANCE_CUSTOM.xy;
+	vec2 size = vec2(length(MODEL_MATRIX[0].xyz), length(MODEL_MATRIX[2].xyz)) * INSTANCE_CUSTOM.w;
+	plank = vec4(VERTEX.xz * size, vec2(1.2, 0.33) * size);
 }
 void fragment() {
 	// Colours are stored as sRGB numbers.
-	ALBEDO = texture(wood, UV).rgb * pow(COLOR.rgb, vec3(2.2));
+	vec3 c = texture(wood, UV).rgb * pow(COLOR.rgb, vec3(2.2));
+	// Weathered: a little of the colour gone, as in the reference pictures.
+	c = mix(c, vec3(dot(c, vec3(0.3, 0.55, 0.15))) * vec3(1.02, 1.0, 0.98), 0.22);
+	// Two nail heads at each end of a plank.
+	vec2 q = plank.zw - abs(plank.xy);
+	float nail = 1.0 - smoothstep(0.017, 0.027, length(q - vec2(0.14, min(0.12, plank.w * 0.5))));
+	ALBEDO = mix(c, vec3(0.012, 0.01, 0.012), nail * 0.9);
 	ROUGHNESS = 1.0;
 }
 "
@@ -121,11 +134,11 @@ class Batch:
 		name = piece_name
 		far = is_far
 
-	func add(t: Transform3D, colour := Color.WHITE, uv := Vector2.ZERO, haze := 0.0) -> void:
+	func add(t: Transform3D, colour := Color.WHITE, uv := Vector2.ZERO, haze := 0.0, flag := 0.0) -> void:
 		var b := t.basis
 		var o := t.origin
 		_data.append_array([b.x.x, b.y.x, b.z.x, o.x, b.x.y, b.y.y, b.z.y, o.y, b.x.z, b.y.z, b.z.z, o.z,
-			colour.r, colour.g, colour.b, 1.0, uv.x, uv.y, haze, 0.0])
+			colour.r, colour.g, colour.b, 1.0, uv.x, uv.y, haze, flag])
 		count += 1
 
 	## Null when there are no copies.
@@ -207,28 +220,85 @@ static func surface(frame: Callable, x: Callable, lift: Callable, o: float) -> T
 ## Planks across one strip of road from `from` to `to`. `ragged`: the plank
 ## ends stick out unevenly on that side (-1 left, 1 right, 2 both, 0 neither).
 ## Planks are skipped where the strip is under 0.3 m wide.
+##
+## Laid by hand from what timber there was: every board has its own width,
+## length, colour and lie, so no two strips share their joints. Some are old
+## and dark, some new and pale, a few lie askew or are pieced from two short
+## boards. The tops stay within 2 cm of the surface the game walks on.
 static func planks(batch: Batch, rng: RandomNumberGenerator, frame: Callable, x: Callable, width: Callable,
 		lift: Callable, from: float, to: float, ragged := 0) -> void:
-	var rows := maxi(1, roundi((to - from) / PLANK_PITCH))
-	var pitch := (to - from) / rows
+	var span := to - from
+	var rows := maxi(1, roundi(span / PLANK_PITCH))
+	var shares := PackedFloat32Array()
+	var total := 0.0
 	for i in rows:
-		var o := from + (i + 0.5) * pitch
-		var w: float = width.call(o)
+		var pick := rng.randf()
+		var share := rng.randf_range(0.72, 1.28)
+		if pick < 0.09:
+			share = rng.randf_range(1.35, 1.6)
+		elif pick < 0.24:
+			share = rng.randf_range(0.45, 0.64)
+		shares.append(share)
+		total += share
+	var o := from
+	for i in rows:
+		var pitch := span * shares[i] / total
+		var mid := o + pitch * 0.5
+		o += pitch
+		var w: float = width.call(mid)
 		if w < 0.3:
 			continue
 		var left := -w * 0.5 + SEAM * 0.5
 		var right := w * 0.5 - SEAM * 0.5
+		# Outer ends stick out raggedly; ends at a seam stop a little short
+		# of it or reach right up to it.
 		if ragged == -1 or ragged == 2:
-			left -= rng.randf() * rng.randf() * 0.4
+			left -= rng.randf() * rng.randf() * 0.5
+		else:
+			left += rng.randf_range(-0.035, 0.045)
 		if ragged == 1 or ragged == 2:
-			right += rng.randf() * rng.randf() * 0.4
-		var at := surface(frame, x, lift, o)
-		var turn := Basis(Vector3.UP, rng.randf_range(-0.012, 0.012) + (PI if rng.randf() < 0.5 else 0.0))
-		var scale := Vector3((right - left) / PLANK_LENGTH, 1.0, pitch / PLANK_PITCH * rng.randf_range(0.95, 1.0))
-		var local := Transform3D(turn * Basis.from_scale(scale),
-				Vector3((left + right) * 0.5, -rng.randf() * 0.012, 0.0))
-		var tint: Color = PLANK_TINTS[rng.randi() % PLANK_TINTS.size()]
-		batch.add(at * local, tint.darkened(rng.randf() * 0.1), Vector2(rng.randf(), rng.randf() * 0.48))
+			right += rng.randf() * rng.randf() * 0.5
+		else:
+			right -= rng.randf_range(-0.035, 0.045)
+		var at := surface(frame, x, lift, mid)
+		var gap := rng.randf_range(0.015, 0.075)
+		var deep := (pitch - gap) / PLANK_WIDTH
+		# Now and then two short boards instead of one long one.
+		if w > 1.6 and rng.randf() < 0.08:
+			var cut := lerpf(left, right, rng.randf_range(0.3, 0.7))
+			var open := rng.randf_range(0.01, 0.03)
+			_plank(batch, rng, at, left, cut - open, deep)
+			_plank(batch, rng, at, cut + open, right, deep * rng.randf_range(0.9, 1.0))
+		else:
+			_plank(batch, rng, at, left, right, deep)
+
+
+const PLANK_WIDTH := 0.66 ## the plank mesh, along the road
+
+static func _plank(batch: Batch, rng: RandomNumberGenerator, at: Transform3D, left: float, right: float,
+		deep: float) -> void:
+	var length := right - left
+	var yaw := rng.randf_range(-0.02, 0.02)
+	var drop := -rng.randf() * 0.012
+	if rng.randf() < 0.1:
+		# Askew, lying a little proud of its neighbours.
+		yaw = rng.randf_range(-0.045, 0.045)
+		drop = rng.randf_range(0.002, 0.008)
+	var roll := rng.randf_range(-1.0, 1.0) * 0.016 / maxf(length, 0.6)
+	var turn := Basis(Vector3.UP, yaw + (PI if rng.randf() < 0.5 else 0.0)) * Basis(Vector3.BACK, roll)
+	var local := Transform3D(turn * Basis.from_scale(Vector3(length / PLANK_LENGTH, 1.0, deep)),
+			Vector3((left + right) * 0.5, drop, 0.0))
+	var tint: Color = PLANK_TINTS[rng.randi() % PLANK_TINTS.size()]
+	var kind := rng.randf()
+	if kind < 0.08:
+		tint = Color(0.52, 0.45, 0.43) # old and dark
+	elif kind < 0.14:
+		tint = Color(1.0, 0.95, 0.83) # newly laid
+	elif kind < 0.22:
+		tint = Color(0.72, 0.74, 0.77) # weathered grey
+	elif kind < 0.29:
+		tint = Color(0.96, 0.78, 0.62) # warm
+	batch.add(at * local, tint.darkened(rng.randf() * 0.16), Vector2(rng.randf(), rng.randf() * 0.48), 0.0, 1.0)
 
 
 ## A line of beams under the deck, through x (and lift) from `from` to `to`.
