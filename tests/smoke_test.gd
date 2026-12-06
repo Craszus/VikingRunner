@@ -76,32 +76,14 @@ func _run() -> void:
 	_check(next.position.distance_to(late.end_transform().origin) < 0.01, "track continues after a swap")
 	game.free()
 
-	var exits := {}
-	for i in 16:
-		game = _run_to("fork", 1.0)
-		var f: Chunk = game.track.chunk_at(game.run.distance)
-		exits[f.crosses] = true
-		if f.crosses:
-			# Where the other road passes our centre line it must be well above.
-			var ours := -11.0
-			for q: Vector3 in f.exit_points(1):
-				if absf(q.x - ours) < 4.0 and q.y - f.rise_after < 3.5:
-					_check(false, "crossing too low: %.1f m" % (q.y - f.rise_after))
-					break
-			var reaches: bool = f.exit_points(1).any(func(p: Vector3) -> bool: return p.x < ours)
-			_check(reaches, "crossing road gets past ours")
-		game.free()
-		if exits.size() == 2 and exits.has(true):
-			break
-	_check(exits.size() == 2, "other road both turns away and crosses over")
-
-	var ramps := {}
-	for i in 12:
+	var after := {}
+	for i in 6:
 		game = _run_to("fork", 1.0)
 		var fork: Chunk = game.track.chunk_at(game.run.distance)
-		ramps[game.track.chunks[game.track.chunks.find(fork) + 1].kind if fork.chosen else fork.rise_after] = true
+		after[game.track.chunks[game.track.chunks.find(fork) + 1].kind if fork.chosen else str(fork.rise_after)] = true
 		game.free()
-	_check(ramps.has(4.0) and ramps.has(-4.0), "some forks go over, some under")
+	_check(after.keys().all(func(k: String) -> bool: return k == "straight" or k == "0.0"),
+		"a fork is followed by a plain straight, no road crossing over (%s)" % [after.keys()])
 
 	_test_track_types()
 	_test_cart()
@@ -202,10 +184,14 @@ func _test_gap() -> void:
 		if split_chunk.in_hole(game.run.distance - split_chunk.start_s + 2.0, -1):
 			game.player.try_action("jump")
 		game.step(DT)
-	game.player.try_action("right")
-	for i in 20:
+	# Tries again if an obstacle in the middle lane bounces it back.
+	var out := false
+	for i in 60:
+		if game.player.lane == -1 and not game.player.is_changing_lane():
+			game.player.try_action("right")
 		game.step(DT)
-	_check(game.player.lane == 0, "steps out of the side lane once it is back")
+		out = out or (game.player.lane == 0 and not game.player.is_changing_lane())
+	_check(out, "steps out of the side lane once it is back")
 	game.free()
 
 

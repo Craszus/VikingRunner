@@ -73,9 +73,7 @@ func _prebuild() -> void:
 			var chunk := Chunk.new()
 			chunk.setup(kind, tuning.lane_width)
 			if kind == "fork":
-				for rise: float in [4.0, -4.0]:
-					for cross: bool in [false, true]:
-						chunk.set_ramp(rise, cross)
+				chunk.set_ramp(0.0)
 			_pool[kind].append(chunk)
 
 
@@ -269,18 +267,16 @@ func _pick_kind() -> String:
 			kind = "left" if rng.randf() < 0.5 else "right"
 		elif roll < 0.7:
 			kind = "ramp_up" if rng.randf() < 0.5 else "ramp_down"
-		# No second ramp right after it: the crossing road needs the headroom.
-		elif _plan.size() >= 2 and _plan[-2] == "fork" and kind.begins_with("ramp"):
-			kind = "straight"
 		else:
 			kind = SPECIAL_PICKS[rng.randi_range(0, SPECIAL_PICKS.size() - 1)]
 			if kind == "gap":
 				kind = "gap_left" if rng.randf() < 0.5 else "gap_right"
 		if SPECIAL.has(kind) and SPECIAL.has(previous):
 			kind = "straight"
-		# After a fork the road goes up (over the other) or down (under it).
+		# After a fork a plain straight, which the road drawn past the
+		# branches leads into.
 		if previous == "fork":
-			kind = "ramp_up" if rng.randf() < 0.5 else "ramp_down"
+			kind = "straight"
 		# When a gate is due, an outer lane turns off as a road of its own to
 		# the village gate: taking it is a choice made before the roads part.
 		elif not SPECIAL.has(previous) and _time_at(planned_s, _speed) >= next_gate_time:
@@ -389,10 +385,7 @@ func _time_at(s: float, speed: float) -> float:
 
 ## Risk and reward: one branch is harder and has the coins.
 func _fill_fork(chunk: Chunk, gap: float, speed: float) -> void:
-	# The road not taken crosses over only when ours ramps down under it:
-	# over a road that climbs it would be right in front of the camera.
-	var rise: float = Chunk.KINDS[_plan[0]].rise
-	chunk.set_ramp(rise, rise < 0.0 and rng.randf() < 0.5)
+	chunk.set_ramp(Chunk.KINDS[_plan[0]].rise)
 	var rich := -1 if rng.randf() < 0.5 else 1
 	var time := _time_at(chunk.start_s, speed)
 	# The shared stem: single jump or slide obstacles, so no lane (and no

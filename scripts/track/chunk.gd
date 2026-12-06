@@ -27,12 +27,10 @@ const FORK_STEM := 24.0
 const FORK_BEND := 50.0
 ## The branches can be swapped until here, where the two roads come apart.
 const FORK_COMMIT := 42.0
-## The road not taken leaves: either off to the side, or up and across ours.
+## The road not taken turns off to the side.
 ## It narrows to nothing at the end.
 const EXIT_LENGTH := 130.0
 const EXIT_SIDE_DEGREES := 75.0
-const EXIT_CROSS_DEGREES := 60.0
-const EXIT_CROSS_HEIGHT := 9.0
 const FORK_SLOPE_LENGTH := 30.0
 const FORK_STUB := 160.0
 ## Gap: an outer lane swings out (and maybe up), runs on its own with holes
@@ -58,7 +56,6 @@ var gate := {}
 var side := -1 ## fork: the branch the centre line follows (-1 left, 1 right)
 var lean := -1.0 ## fork: eases towards side, so swapping branch never jumps
 var rise_after := 4.0 ## fork: height change of the ramp that follows
-var crosses := false ## fork: the road not taken passes over ours
 var chosen := false ## fork: the player has taken a branch
 var _stubs := {} ## fork: road drawn past each branch until the real track exists
 var _others := {} ## fork: the road shown past the branch not taken
@@ -243,14 +240,13 @@ func choose() -> void:
 ## Draws the roads past the branches to match the ramp that comes next.
 ## Each variant is built once and kept with the pooled chunk, so reusing a
 ## fork never builds road in the middle of a run.
-func set_ramp(rise: float, cross: bool) -> void:
+func set_ramp(rise: float) -> void:
 	rise_after = rise
-	crosses = cross
 	for road: Node3D in _road_cache.values():
 		road.visible = false
 	for way: int in [-1, 1]:
 		var stub_key := "stub %d %d" % [rise, way]
-		var exit_key := "exit %s %d" % [cross, way]
+		var exit_key := "exit %d" % way
 		if not _road_cache.has(stub_key):
 			lean = way
 			_road_cache[stub_key] = _make_road(_slope(local_frame(length).origin, rise), _lane_width)
@@ -274,10 +270,9 @@ func exit_points(way: int) -> Array[Vector3]:
 	for i in int(EXIT_LENGTH / step_length):
 		var d := (i + 1) * step_length
 		var turn := smoothstep(0.0, 1.0, d / 60.0)
-		# Positive x is to the right: crossing turns back towards our branch.
-		var angle := deg_to_rad(EXIT_CROSS_DEGREES * -way if crosses else EXIT_SIDE_DEGREES * way) * turn
+		# Positive x is to the right.
+		var angle := deg_to_rad(EXIT_SIDE_DEGREES * way) * turn
 		point += Vector3(sin(angle), 0.0, -cos(angle)) * step_length
-		point.y = EXIT_CROSS_HEIGHT * smoothstep(0.0, 1.0, d / 35.0) if crosses else 0.0
 		points.append(point)
 	return points
 
