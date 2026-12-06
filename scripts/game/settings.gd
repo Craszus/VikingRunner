@@ -11,10 +11,11 @@ static var best_distance := 0
 static var total_coins := 0
 static var skip_menu := false ## "Spill igjen" goes straight into a new run
 static var _loaded := false
+static var persist := true ## tests turn this off, so they never touch the saved file
 
 
 static func load_all() -> void:
-	if _loaded:
+	if _loaded or not persist:
 		return
 	_loaded = true
 	var file := ConfigFile.new()
@@ -29,6 +30,9 @@ static func load_all() -> void:
 
 
 static func save() -> void:
+	if not persist:
+		apply()
+		return
 	var file := ConfigFile.new()
 	file.set_value("settings", "volume", volume)
 	file.set_value("settings", "vibration", vibration)
@@ -45,7 +49,16 @@ static func apply() -> void:
 	AudioServer.set_bus_volume_db(0, linear_to_db(maxf(volume, 0.001)))
 
 
-## Adds a finished run. Returns true for a new best distance.
+## Pays from the saved coins. False (and nothing paid) if there are too few.
+static func spend(price: int) -> bool:
+	if total_coins < price:
+		return false
+	total_coins -= price
+	save()
+	return true
+
+
+## Adds a finished run (coins not added before). Returns true for a new best distance.
 static func record(distance: int, coins: int) -> bool:
 	total_coins += coins
 	var best := distance > best_distance

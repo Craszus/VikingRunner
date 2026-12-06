@@ -7,6 +7,7 @@ signal play_pressed
 signal resume_pressed
 signal menu_pressed
 signal again_pressed
+signal continue_pressed
 
 var tuning: GameTuning ## for resetting the camera from the settings
 var _root := Control.new()
@@ -15,6 +16,7 @@ var _panel := PanelContainer.new()
 var _list := VBoxContainer.new()
 var _back := Callable() ## where the settings screen returns to
 var screen := "" ## "", "start", "settings", "pause", "over"
+var update_button: Button ## the updater's offer, shown inside the start and game-over panels
 
 
 func _ready() -> void:
@@ -45,6 +47,8 @@ func _open(name: String, dim: float) -> void:
 	screen = name
 	_root.visible = true
 	_dim.color = Color(0, 0, 0, dim)
+	if update_button != null and update_button.get_parent() == _list:
+		_list.remove_child(update_button)
 	for child in _list.get_children():
 		_list.remove_child(child)
 		child.queue_free()
@@ -66,8 +70,17 @@ func show_start() -> void:
 	_gap(10)
 	_list.add_child(UiTheme.button("SPILL", func() -> void: play_pressed.emit(), true))
 	_list.add_child(UiTheme.button("Innstillinger", func() -> void: show_settings(show_start)))
+	_offer_update()
 	_gap(4)
 	_list.add_child(UiTheme.label("Sveip for å bytte fil, hoppe og skli", 22, UiTheme.DIM))
+
+
+func _offer_update() -> void:
+	if update_button == null:
+		return
+	if update_button.get_parent() != null:
+		update_button.get_parent().remove_child(update_button)
+	_list.add_child(update_button)
 
 
 func show_pause() -> void:
@@ -79,7 +92,8 @@ func show_pause() -> void:
 	_list.add_child(UiTheme.button("Til menyen", func() -> void: menu_pressed.emit()))
 
 
-func show_over(crashed: bool, distance: int, coins: int, new_best: bool) -> void:
+## price: coins to continue; wallet: coins saved.
+func show_over(crashed: bool, distance: int, coins: int, new_best: bool, price: int, wallet: int) -> void:
 	_open("over", 0.45)
 	var head := UiTheme.title("KRASJ!" if crashed else "TATT AV TROLLET!", 64)
 	head.add_theme_color_override("font_color", UiTheme.DANGER.lightened(0.15))
@@ -91,8 +105,26 @@ func show_over(crashed: bool, distance: int, coins: int, new_best: bool) -> void
 	else:
 		_list.add_child(UiTheme.label("Rekord: %d m" % Settings.best_distance, 28, UiTheme.DIM))
 	_gap(10)
-	_list.add_child(UiTheme.button("SPILL IGJEN", func() -> void: again_pressed.emit(), true))
-	_list.add_child(UiTheme.button("Menyen", func() -> void: menu_pressed.emit()))
+	var afford := wallet >= price
+	var go_on := UiTheme.button("FORTSETT  –  %d mynter" % price, func() -> void: continue_pressed.emit(), afford)
+	if not afford:
+		go_on.text = "Fortsett: %d mynter (du har %d)" % [price, wallet]
+		go_on.disabled = true
+		go_on.add_theme_font_size_override("font_size", 26)
+	_list.add_child(go_on)
+	# Side by side, so the panel still fits lying down with an update offer too.
+	var row := HBoxContainer.new()
+	row.add_theme_constant_override("separation", 14)
+	var again := UiTheme.button("SPILL IGJEN" if not afford else "Spill igjen",
+		func() -> void: again_pressed.emit(), not afford)
+	var menu := UiTheme.button("Menyen", func() -> void: menu_pressed.emit())
+	again.size_flags_horizontal = Control.SIZE_EXPAND_FILL
+	again.size_flags_stretch_ratio = 1.5
+	menu.size_flags_horizontal = Control.SIZE_EXPAND_FILL
+	row.add_child(again)
+	row.add_child(menu)
+	_list.add_child(row)
+	_offer_update()
 
 
 func show_settings(back: Callable) -> void:

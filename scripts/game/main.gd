@@ -15,6 +15,7 @@ var menus := Menus.new()
 ## Tests and headless runs start straight in "running".
 var state := "running"
 var _hit_before := false ## for the buzz when a hit lands
+var _countdown_left := 0.0 ## "countdown" state: 3-2-1 after continuing
 var debug_panel := DebugPanel.new()
 var camera := Camera3D.new()
 var troll: MeshInstance3D
@@ -68,6 +69,7 @@ func _ready() -> void:
 		var updater := Updater.new()
 		updater.game = self
 		add_child(updater)
+		menus.update_button = updater.offer_button()
 	add_child(input)
 	input.restart_requested.connect(restart)
 	input.debug_requested.connect(func() -> void: debug_panel.visible = not debug_panel.visible)
@@ -77,6 +79,7 @@ func _ready() -> void:
 	add_child(menus)
 	menus.play_pressed.connect(_start_run)
 	menus.resume_pressed.connect(resume)
+	menus.continue_pressed.connect(_continue)
 	menus.again_pressed.connect(func() -> void:
 		Settings.skip_menu = true
 		restart())
@@ -171,8 +174,21 @@ func _notification(what: int) -> void:
 func _on_run_over() -> void:
 	state = "over"
 	Settings.buzz(250)
-	var best := Settings.record(int(run.distance), run.coins)
-	menus.show_over(run.crashed, int(run.distance), run.coins, best)
+	var best := Settings.record(int(run.distance), run.coins - run.coins_recorded)
+	run.coins_recorded = run.coins
+	menus.show_over(run.crashed, int(run.distance), run.coins, best, run.continue_price(), Settings.total_coins)
+
+
+## Pays to run on from where you were caught: 3-2-1, then a short shield.
+func _continue() -> void:
+	if state != "over" or not Settings.spend(run.continue_price()):
+		return
+	run.revive()
+	_hit_before = false
+	menus.hide_all()
+	input.clear()
+	_countdown_left = tuning.continue_countdown
+	state = "countdown"
 
 
 func _physics_process(delta: float) -> void:
@@ -184,9 +200,14 @@ func step(delta: float) -> void:
 	if run.over and state == "running":
 		_on_run_over()
 	# Stopped, but the camera still follows its settings (and the screen turning).
+	if state == "countdown":
+		_countdown_left -= delta
+		hud.show_countdown(_countdown_left)
+		if _countdown_left <= 0.0:
+			state = "running"
 	if run.over or camera_preview or state != "running":
 		_place(delta)
-		hud.refresh(run, state == "running")
+		hud.refresh(run, state == "running" or state == "countdown")
 		return
 	if _room_time >= 0.0:
 		_step_room(delta)
@@ -234,6 +255,8 @@ func step(delta: float) -> void:
 	_hit_before = hit_now
 	next_gate_in = track.update_gates(run.distance, run.speed())
 	_shift_origin()
+	# Blinks while the shield after a continue lasts.
+	player.visible = run.shield_left <= 0.0 or fmod(run.shield_left, 0.25) > 0.1
 	_place(delta)
 	hud.refresh(run)
 

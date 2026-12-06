@@ -14,6 +14,7 @@ var _pause := Button.new()
 var _warning := PanelContainer.new()
 var _fade := ColorRect.new()
 var _room := Label.new()
+var _countdown := Label.new()
 
 
 func _ready() -> void:
@@ -83,6 +84,15 @@ func _ready() -> void:
 	_room.visible = false
 	_root.add_child(_room)
 
+	_countdown.set_anchors_and_offsets_preset(Control.PRESET_CENTER)
+	_countdown.grow_horizontal = Control.GROW_DIRECTION_BOTH
+	_countdown.grow_vertical = Control.GROW_DIRECTION_BOTH
+	_countdown.add_theme_font_size_override("font_size", 160)
+	_countdown.add_theme_color_override("font_color", UiTheme.GOLD)
+	_countdown.add_theme_constant_override("outline_size", 20)
+	_countdown.visible = false
+	_root.add_child(_countdown)
+
 
 ## running: false on the menus, which hides the pause button and warning.
 func refresh(run: RunState, running := true) -> void:
@@ -94,6 +104,12 @@ func refresh(run: RunState, running := true) -> void:
 	_fps.visible = Settings.show_fps
 	if _fps.visible:
 		_fps.text = "%d fps" % Engine.get_frames_per_second()
+
+
+## 3-2-1 before a continued run goes on; 0 hides it.
+func show_countdown(left: float) -> void:
+	_countdown.visible = left > 0.0
+	_countdown.text = str(ceili(left))
 
 
 ## The placeholder 2D room: black screen with its name while fully faded.

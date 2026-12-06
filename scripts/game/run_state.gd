@@ -15,6 +15,9 @@ var invincible := false
 var locked_speed := -1.0
 var resume_left := 0.0 ## after the 2D gate room: ramping back up to full speed
 var gates_entered := 0
+var shield_left := 0.0 ## after continuing: nothing can hit you or make you fall
+var continues := 0 ## bought in this run
+var coins_recorded := 0 ## coins of this run already added to the total
 
 
 func _init(game_tuning: GameTuning) -> void:
@@ -42,6 +45,23 @@ func step(delta: float) -> void:
 	troll_left = maxf(troll_left - delta, 0.0)
 	grace_left = maxf(grace_left - delta, 0.0)
 	resume_left = maxf(resume_left - delta, 0.0)
+	shield_left = maxf(shield_left - delta, 0.0)
+
+
+## Coins it costs to continue now: doubles with each continue in this run.
+func continue_price() -> int:
+	return roundi(tuning.continue_price * pow(tuning.continue_price_growth, continues))
+
+
+## Caught, but paid to run on: the troll falls back and you get a shield.
+func revive() -> void:
+	over = false
+	crashed = false
+	troll_left = 0.0
+	slow_left = 0.0
+	grace_left = 0.0
+	continues += 1
+	shield_left = tuning.continue_shield
 
 
 ## Back from the placeholder 2D room.
@@ -52,13 +72,13 @@ func leave_gate_room() -> void:
 
 ## Falling off the track is an instant catch.
 func fall() -> void:
-	if not invincible:
+	if not invincible and shield_left <= 0.0:
 		over = true
 
 
 ## head_on_tall: ran straight into a tall obstacle.
 func hit(head_on_tall: bool) -> void:
-	if invincible or over or grace_left > 0.0:
+	if invincible or over or grace_left > 0.0 or shield_left > 0.0:
 		return
 	if head_on_tall:
 		crashed = true

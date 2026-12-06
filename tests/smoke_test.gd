@@ -70,6 +70,39 @@ func _run() -> void:
 		"resume carries on")
 	game.free()
 
+	# Caught, then paying to run on.
+	Settings.persist = false
+	game = _new_game()
+	for i in 30:
+		game.step(DT)
+	game.run.hit(true)
+	game.step(DT)
+	_check(game.state == "over" and game.menus.screen == "over", "caught shows the game-over screen")
+	Settings.total_coins = 150
+	var price: int = game.run.continue_price()
+	game._continue()
+	_check(game.state == "countdown" and Settings.total_coins == 150 - price and not game.run.over,
+		"continue costs %d coins and starts the countdown" % price)
+	var at: float = game.run.distance
+	for i in int(game.tuning.continue_countdown * 60.0) - 2:
+		game.step(DT)
+	var waited: bool = game.state == "countdown" and game.run.distance == at
+	for i in 4:
+		game.step(DT)
+	_check(waited and game.state == "running", "the run waits through 3-2-1, then goes on")
+	game.run.hit(true)
+	game.run.fall()
+	_check(not game.run.over and game.run.shield_left > 0.0, "the shield after continuing stops hits and falls")
+	_check(game.run.continue_price() == price * 2, "the next continue costs twice as much")
+	for i in 240:
+		game.step(DT)
+	game.run.hit(true)
+	game.step(DT)
+	game._continue()
+	_check(game.state == "over" and Settings.total_coins == 150 - price,
+		"no continue without enough coins (%d of %d)" % [Settings.total_coins, game.run.continue_price()])
+	game.free()
+
 	game = _new_game()
 	game.run.hit(true)
 	_check(game.run.over and game.run.crashed, "big obstacle head-on is a crash")

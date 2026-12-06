@@ -69,3 +69,10 @@ extends Resource
 @export var gate_fade_time := 0.5
 @export var gate_resume_speed := 0.6 ## of normal speed, after the room
 @export var gate_resume_time := 3.0 ## s to ramp back to full speed
+@export_group("")
+
+@export_group("Continue")
+@export var continue_price := 100 ## coins for the first continue in a run (about a minute of coins)
+@export var continue_price_growth := 2.0 ## each further continue in the same run costs this much more
+@export var continue_shield := 3.0 ## s you pass through everything after continuing
+@export var continue_countdown := 3.0 ## s of 3-2-1 before the run goes on

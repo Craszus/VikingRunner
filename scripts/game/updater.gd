@@ -67,9 +67,8 @@ func _ready() -> void:
 	_bar.max_value = 1.0
 	_bar.add_theme_font_size_override("font_size", 18)
 	_bar.mouse_filter = Control.MOUSE_FILTER_IGNORE
-	_bar.set_anchors_and_offsets_preset(Control.PRESET_CENTER_BOTTOM, Control.PRESET_MODE_MINSIZE, 130)
+	_bar.set_anchors_and_offsets_preset(Control.PRESET_CENTER_TOP, Control.PRESET_MODE_MINSIZE, 20)
 	_bar.grow_horizontal = Control.GROW_DIRECTION_BOTH
-	_bar.grow_vertical = Control.GROW_DIRECTION_BEGIN
 	var fill := StyleBoxFlat.new()
 	fill.bg_color = Color(0.3, 0.8, 0.4)
 	_bar.add_theme_stylebox_override("fill", fill)
@@ -84,6 +83,12 @@ func _ready() -> void:
 	_download.request_completed.connect(_on_downloaded)
 	# The last update is installed by now (or out of date): free the space.
 	DirAccess.remove_absolute(ProjectSettings.globalize_path(APK))
+
+
+## The offer button, for the menus to show inside their panel. It keeps its
+## own text and visibility (only when there is an update, on a menu).
+func offer_button() -> Button:
+	return _button
 
 
 func _on_pressed() -> void:

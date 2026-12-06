@@ -54,3 +54,7 @@ gate_room_time = 2.0
 gate_fade_time = 0.5
 gate_resume_speed = 0.6
 gate_resume_time = 3.0
+continue_price = 100
+continue_price_growth = 2.0
+continue_shield = 3.0
+continue_countdown = 3.0
