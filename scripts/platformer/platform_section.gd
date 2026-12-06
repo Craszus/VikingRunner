@@ -33,6 +33,8 @@ var _cut := false
 var _stun := 0.0 ## s without control after being hurt
 var _cool := 0.0 ## s until the axe can swing again
 var _swing := 0 ## counts axe swings, so each hits an enemy once
+var blocking := false ## the shield is up: hits from the front bounce off
+var _clang := 0.0 ## s until the shield can ring (and push you back) again
 
 var crates: Array[Dictionary] = [] ## {pos, start, vel_y, node}
 var enemies: Array[PlatformEnemy] = []
@@ -135,9 +137,13 @@ func step(dt: float, input: Dictionary) -> String:
 	_cool = maxf(_cool - dt, 0.0)
 	if _stun > 0.0:
 		input = {} # knocked back: no control for a moment
+	_clang = maxf(_clang - dt, 0.0)
 	_buffer = tuning.pf_jump_buffer if input.get("jump_pressed", false) else maxf(_buffer - dt, 0.0)
 	var dir := int(input.get("right", false)) - int(input.get("left", false))
-	if dir != 0:
+	# Shield up (not on a ladder, not mid-swing): you keep facing the way you
+	# were and back off slowly, so it stays between you and the danger.
+	blocking = input.get("block", false) and not climbing and _attack <= 0.0
+	if dir != 0 and not blocking:
 		facing = dir
 	_step_crates(dt)
 	if climbing:
@@ -176,7 +182,7 @@ func _step_move(dt: float, input: Dictionary, dir: int) -> void:
 			pos.y -= 0.15
 		return
 	var accel := tuning.pf_accel if on_floor else tuning.pf_air_accel
-	var target := dir * tuning.pf_run_speed
+	var target := dir * tuning.pf_run_speed * (tuning.pf_block_speed if blocking else 1.0)
 	var extra := crate_rects()
 	# Pushing a crate: it slides if nothing is in its way, and slows you down.
 	if on_floor and dir != 0:
@@ -288,7 +294,7 @@ func _act() -> void:
 				PlatformArt.open(g)
 			Sound.play("gate")
 			return
-	if _attack <= 0.0 and _cool <= 0.0:
+	if _attack <= 0.0 and _cool <= 0.0 and not blocking:
 		_attack = tuning.pf_attack_time
 		_cool = tuning.pf_attack_time + 0.15
 		_swing += 1
@@ -326,10 +332,17 @@ func _step_world(dt: float) -> String:
 				Sound.play("hit", 1.6)
 				vel.y = sqrt(2.0 * tuning.pf_gravity * 1.2)
 				_cut = true
+			elif _shielded(e.pos.x):
+				e.shove(pos.x)
+				_bounce()
 			else:
 				_hurt_by(signf(pos.x - e.pos.x))
 		elif me.intersects(e.attack_rect()):
-			_hurt_by(e.dir)
+			if _shielded(e.pos.x):
+				e.shove(pos.x)
+				_bounce()
+			else:
+				_hurt_by(e.dir)
 	# Rune bolts: they hurt, break on walls, and the axe breaks them too.
 	for b in bolts.duplicate():
 		b.pos += b.vel * dt
@@ -340,6 +353,9 @@ func _step_world(dt: float) -> String:
 		if not gone and striking and swing.grow(0.2).has_point(b.pos):
 			gone = true
 			Sound.play("hit", 2.0)
+		elif not gone and blocking and signf(b.vel.x) == -facing and me.grow(0.35).has_point(b.pos):
+			gone = true # caught on the shield
+			_bounce()
 		elif not gone and me.grow(0.1).has_point(b.pos):
 			gone = true
 			_hurt_by(signf(b.vel.x))
@@ -396,6 +412,21 @@ func _step_world(dt: float) -> String:
 	return ""
 
 
+## True if the shield is up and faces something at x.
+func _shielded(x: float) -> bool:
+	return blocking and (signf(x - pos.x) == facing or is_zero_approx(x - pos.x))
+
+
+## Something rang off the shield: no harm, a clang, and a short slide back.
+func _bounce() -> void:
+	if _clang > 0.0:
+		return
+	_clang = 0.3
+	vel.x = -facing * tuning.pf_block_push
+	Sound.play("hit", 2.4)
+	Settings.buzz(30)
+
+
 func _hurt_by(from: float) -> void:
 	if _hurt > 0.0:
 		return
@@ -432,6 +463,7 @@ func _place_player() -> void:
 		state = "climb"
 	player.anim_speed = 0.0 if state == "climb" and absf(vel.y) < 0.1 else 1.0
 	player.anim_state = state
+	player.guard = blocking and state != "hurt"
 	# The model swings its own axe, if it can.
 	_axe.visible = _attack > 0.0 and not player.has_anim("attack")
 	if _attack > 0.0:

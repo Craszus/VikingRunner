@@ -6,10 +6,12 @@ Run:  blender -b --python tools/blender/make_env.py
 Writes models/track/*.glb with the helpers of make_track.py; the pieces are
 drawn by scripts/track/track_art.gd like the rest (one surface, the wood
 texture times the vertex colour). It replaces the trestles, crag, boulder
-and firs of make_track.py with rounder, painted ones.
+and firs of make_track.py with rounder, painted ones. Trees and plants are
+cut-out paintings on cards (textures/env/foliage_atlas.png).
 
 Blender is Z up and +Y is the way the runner runs; the deck top is z = 0.
 """
+import json
 import math
 import os
 import sys
@@ -393,86 +395,181 @@ def cliff():
     export("cliff", m)
 
 
-def _fir_tiers(m, tiers, sides, sun_gain=1.0):
-    """Layered skirts of a fir: each a rounded cone that droops at the rim."""
-    for ti, (z0, r, z1) in enumerate(tiers):
-        rim, belly, col_rim, col_belly = [], [], [], []
+# --- Painted trees and plants ----------------------------------------------
+# Cut-out paintings (textures/env/foliage_atlas.png, made by
+# tools/make_env_textures.py) on flat cards, drawn with TrackArt's foliage
+# material: the atlas times the vertex colour, see-through where the painting
+# is. Where each painting lies in the atlas comes from foliage_regions.json.
+
+with open(os.path.join(os.path.dirname(os.path.abspath(__file__)), "foliage_regions.json")) as _f:
+    _ATLAS = json.load(_f)
+
+
+def ruv(name, u, v):
+    """Atlas UV of a point of a painting: u to the right, v up, both 0..1."""
+    x, y, w, h = _ATLAS["regions"][name]
+    size = _ATLAS["size"]
+    return ((x + w * u) / size, 1.0 - (y + h * (1.0 - v)) / size)
+
+
+def aspect(name):
+    """Width over height of a painting."""
+    _x, _y, w, h = _ATLAS["regions"][name]
+    return w / h
+
+
+def card(m, name, a, b, c, d, tone=1.0, v0=0.0, v1=1.0, top_tone=None):
+    """A painting on a quad: a and b its lower corners (left, right), c and
+    d the upper ones (right, left)."""
+    low = (tone, tone, tone)
+    high = low if top_tone is None else (top_tone, top_tone, top_tone)
+    m.face([a, b, c, d], [low, low, high, high], [ruv(name, 0, v0), ruv(name, 1, v0), ruv(name, 1, v1), ruv(name, 0, v1)])
+
+
+def tree_card(m, name, angle, height, z=0.0, tone=1.0, v0=0.0, v1=1.0, wide=1.0, off=(0.0, 0.0)):
+    """A whole painted tree standing on a card through the trunk line."""
+    w = height * aspect(name) / (v1 - v0) * wide
+    side = V(math.cos(angle), math.sin(angle), 0.0) * (w / 2)
+    foot = V(off[0], off[1], z)
+    card(m, name, foot - side, foot + side, foot + side + V(0, 0, height), foot - side + V(0, 0, height),
+         tone * 0.82, v0, v1, top_tone=tone)
+
+
+def bough(m, angle, z, reach, inner=0.15, droop=0.3, tone=1.0):
+    """A drooping needle branch from the trunk outwards: the painting hangs
+    from its upper inner corner."""
+    out = V(math.cos(angle), math.sin(angle), 0.0)
+    h = reach / aspect("bough")
+    top_in = out * inner + V(0, 0, z)
+    top_out = out * (inner + reach) + V(0, 0, z - droop * reach)
+    card(m, "bough", top_out - V(0, 0, h), top_in - V(0, 0, h), top_in, top_out, tone * 0.8, top_tone=tone)
+
+
+def moss_branch(m, angle, z, reach, inner=0.3, rise=0.1, tone=1.0):
+    """A bare broken branch hung with moss, its thick end at the trunk."""
+    out = V(math.cos(angle), math.sin(angle), 0.0)
+    h = reach / aspect("mossbranch")
+    low_in = out * inner + V(0, 0, z - h * 0.35)
+    low_out = out * (inner + reach) + V(0, 0, z - h * 0.35 + rise * reach)
+    card(m, "mossbranch", low_in, low_out, low_out + V(0, 0, h), low_in + V(0, 0, h), tone)
+
+
+def limb(m, pts, radii, sides, tone=1.0, across=1.0, v_of=None, lean=0.0):
+    """A trunk, root or branch through the points, painted with bark.
+    `across`: how much of the bark's width goes round it."""
+    pts = [V(*p) for p in pts]
+    rings = []
+    run = 0.0
+    for i, p in enumerate(pts):
+        a = pts[max(i - 1, 0)]
+        b = pts[min(i + 1, len(pts) - 1)]
+        d = unit(b - a)
+        ref = V(0, 1, 0) if abs(d[1]) < 0.9 else V(1, 0, 0)
+        sx = unit(np.cross(ref, d))
+        sy = np.cross(d, sx)
+        if i > 0:
+            run += float(np.linalg.norm(p - pts[i - 1]))
+        ring = []
+        for k in range(sides + 1):
+            ang = math.tau * k / sides
+            n = sx * math.cos(ang) + sy * math.sin(ang)
+            wob = 1.0 + (0.1 * math.sin(k * 2.4 + i * 1.7) if k < sides else 0.1 * math.sin(i * 1.7))
+            lit = 0.74 + 0.3 * max(0.0, min(1.0, float(np.dot(n, SUN)) * 0.6 + 0.5))
+            ring.append((p + n * radii[i] * wob, lit * tone))
+        v = v_of(run) if v_of is not None else 0.45 + 0.5 * abs(((run / 5.0) % 2.0) - 1.0)
+        rings.append((ring, v))
+    for (ra, va), (rb, vb) in zip(rings, rings[1:]):
         for k in range(sides):
-            a = math.tau * (k + 0.5 * ti) / sides
-            wob = rnd.uniform(0.86, 1.12)
-            out = V(math.cos(a), math.sin(a), 0.0)
-            rim.append(V(out[0] * r * wob, out[1] * r * wob, z0 - 0.12 * r + rnd.uniform(-0.15, 0.1)))
-            belly.append(V(out[0] * r * 0.62, out[1] * r * 0.62, z0 + (z1 - z0) * 0.34))
-            lit = max(0.0, float(np.dot(unit(out + V(0, 0, 0.5)), SUN)))
-            col_rim.append(mul(mix(NEEDLE, NEEDLE_LIGHT, lit * 0.5 * sun_gain), rnd.uniform(0.72, 0.86)))
-            col_belly.append(mix(NEEDLE, NEEDLE_LIGHT, min(1.0, lit * 1.1 * sun_gain)))
-        tip = (0, 0, z1)
-        lathe(m, [rim, belly], [col_rim, col_belly], top=(tip, mix(NEEDLE, NEEDLE_LIGHT, 0.75)),
-              bottom=((0, 0, z0 + 0.2), mul(NEEDLE, 0.45)), away=(0, 0, (z0 + z1) / 2))
+            u0, u1 = across * k / sides, across * (k + 1) / sides
+            m.face([ra[k][0], ra[k + 1][0], rb[k + 1][0], rb[k][0]],
+                   [(ra[k][1],) * 3, (ra[k + 1][1],) * 3, (rb[k + 1][1],) * 3, (rb[k][1],) * 3],
+                   [ruv("bark", u0, va), ruv("bark", u1, va), ruv("bark", u1, vb), ruv("bark", u0, vb)], smooth=True)
 
 
 def pine():
-    """A fir, 9 m tall, the origin at its foot."""
+    """A pine, 9 m tall, the origin at its foot: the painted tree on three
+    crossed cards, and drooping boughs standing out from it all round."""
     rnd.seed(124)
     m = Mesh()
-    pole(m, [(0, 0, -0.5), (0, 0, 2.6)], [0.3, 0.2], BARK, sides=5, cap_ends=False)
-    _fir_tiers(m, [(1.5, 2.5, 4.6), (3.3, 2.05, 6.3), (5.1, 1.5, 7.8), (6.7, 0.95, 9.1)], 7)
-    export("pine", m)
+    for k in range(3):
+        tree_card(m, "pine_b", math.tau * k / 6 + 0.3, 9.2, z=-0.4, tone=1.0 - 0.06 * k)
+    for z, reach, n in ((2.6, 2.3, 4), (4.2, 1.9, 4), (5.8, 1.4, 3)):
+        start = rnd.uniform(0, math.tau)
+        for k in range(n):
+            bough(m, start + math.tau * (k + rnd.uniform(-0.2, 0.2)) / n, z + rnd.uniform(-0.3, 0.3),
+                  reach * rnd.uniform(0.85, 1.15), inner=0.1, droop=rnd.uniform(0.2, 0.4), tone=rnd.uniform(0.8, 1.0))
+    export("pine", m, merge=False)
+
+
+def pine_small():
+    """A young pine, 4 m tall: two crossed cards."""
+    rnd.seed(131)
+    m = Mesh()
+    tree_card(m, "pine_b", 0.4, 4.0, z=-0.15)
+    tree_card(m, "pine_b", 0.4 + math.pi / 2, 4.0, z=-0.15, tone=0.9)
+    export("pine_small", m, merge=False)
 
 
 def pine_far():
-    """A fir for the back rows: 9 m tall, two skirts and no trunk."""
+    """A pine for the back rows: 9.5 m tall, two crossed cards, each its own tree."""
     rnd.seed(125)
     m = Mesh()
-    sides = 5
-    for ti, (z0, r, z1) in enumerate(((0.0, 2.6, 6.0), (3.6, 1.8, 9.0))):
-        tip = V(0, 0, z1)
-        ring = [V(r * math.cos(math.tau * (k + 0.5 * ti) / sides), r * math.sin(math.tau * (k + 0.5 * ti) / sides), z0)
-                for k in range(sides)]
-        for k in range(sides):
-            m.face([ring[k], ring[(k + 1) % sides], tip], [vary(mul(NEEDLE, 0.85), 0.06)] * 2 + [NEEDLE_LIGHT],
-                   away=(0, 0, z0 + 0.5), smooth=True)
-    export("pine_far", m)
+    tree_card(m, "pine_a", 0.2, 9.5, z=-0.3, tone=0.95)
+    tree_card(m, "pine_b", 0.2 + math.pi / 2, 9.0, z=-0.3, tone=0.9)
+    export("pine_far", m, merge=False)
 
 
 def big_pine():
-    """An old giant of the forest: a trunk a metre thick with roots running
-    out over the ground, moss on its foot, bare broken branches and the
-    crown high up. 26 m tall, the origin at its foot."""
+    """An old giant of the forest (env_forest_uphill.jpg): a dark trunk a
+    metre thick in painted bark, mossy at the foot, with roots running out
+    over the ground, bare branches hung with moss low down, and the crown of
+    drooping boughs high up. 27 m tall, the origin at its foot."""
     rnd.seed(126)
     m = Mesh()
-    sides = 7
-    heights = [(-0.7, 1.25), (0.25, 0.78), (1.6, 0.58), (6.0, 0.5), (13.0, 0.4), (21.0, 0.22)]
-    rings, cols = [], []
-    for li, (z, r) in enumerate(heights):
-        ring, col = [], []
-        for k in range(sides):
-            a = math.tau * k / sides
-            flare = 1.0 + (0.35 * (k % 2) if li == 0 else 0.0)
-            n = V(math.cos(a), math.sin(a), 0.2)
-            ring.append(V(r * flare * math.cos(a) + 0.12 * math.sin(z * 0.3), r * flare * math.sin(a), z))
-            c = painted(vary(BARK if k % 2 else BARK_DARK, 0.08), n, shade=0.6, glow=1.25)
-            if li <= 2 and (k in (0, 1, 6) or li == 0) and rnd.random() < 0.8:
-                c = painted(vary(MOSS if li else MOSS_DARK, 0.1), n)
-            col.append(c)
-        rings.append(ring)
-        cols.append(col)
-    lathe(m, rings, cols, away=(0, 0, 10))
+    heights = [(-0.7, 1.3), (0.35, 0.82), (1.9, 0.62), (7.0, 0.5), (14.0, 0.38), (21.0, 0.2), (26.0, 0.05)]
+
+    def trunk_v(run):
+        # Moss at the foot (the bottom of the bark picture), plain bark above.
+        z = run - 0.7
+        return 0.02 + 0.96 * max(z, 0.0) / 7.0 if z < 7.0 else 0.5 + 0.48 * abs((((z - 7.0) / 7.0) % 2.0) - 1.0)
+
+    limb(m, [(0.1 * math.sin(z * 0.3), 0, z) for z, _r in heights], [r for _z, r in heights], 7, v_of=trunk_v)
     # Roots over the ground.
-    for k in range(4):
-        a = math.tau * (k + rnd.uniform(-0.2, 0.2)) / 4 + 0.4
-        reach = rnd.uniform(2.2, 3.4)
-        pts = [(0.5 * math.cos(a), 0.5 * math.sin(a), 0.5),
-               (reach * 0.5 * math.cos(a + 0.15), reach * 0.5 * math.sin(a + 0.15), 0.16),
-               (reach * math.cos(a - 0.1), reach * math.sin(a - 0.1), -0.25)]
-        pole(m, pts, [0.3, 0.2, 0.08], vary(BARK, 0.08), sides=4, cap_ends=False)
-    # Broken, mossy branches low down.
-    for z, a, reach in ((5.2, 0.6, 2.6), (7.4, 3.5, 3.2), (9.0, 2.0, 2.2)):
-        pts = [(0.3 * math.cos(a), 0.3 * math.sin(a), z), (reach * 0.6 * math.cos(a), reach * 0.6 * math.sin(a), z + 0.25),
-               (reach * math.cos(a), reach * math.sin(a), z - 0.2)]
-        pole(m, pts, [0.16, 0.11, 0.04], vary(mix(BARK_DARK, MOSS_DARK, 0.4), 0.08), sides=4, cap_ends=False)
-    _fir_tiers(m, [(10.5, 5.2, 16.0), (14.0, 4.3, 20.0), (18.0, 3.2, 23.5), (21.5, 2.0, 26.5)], 7, sun_gain=0.8)
-    export("big_pine", m)
+    for k in range(5):
+        a = math.tau * (k + rnd.uniform(-0.25, 0.25)) / 5 + 0.4
+        reach = rnd.uniform(1.9, 2.5)
+        bend = rnd.uniform(-0.35, 0.35)
+        pts = [(0.45 * math.cos(a), 0.45 * math.sin(a), 1.05),
+               (reach * 0.5 * math.cos(a + bend * 0.4), reach * 0.5 * math.sin(a + bend * 0.4), 0.52),
+               (reach * math.cos(a + bend), reach * math.sin(a + bend), 0.1)]
+        limb(m, pts, [0.34, 0.2, 0.07], 3, tone=0.95, across=0.3, v_of=lambda run: 0.05 + 0.1 * run)
+    # Broken branches hung with moss, low down.
+    for z, a, reach in ((4.6, 0.6, 4.6), (6.4, 3.6, 5.2), (8.2, 2.0, 4.0), (7.2, 5.1, 4.4)):
+        moss_branch(m, a, z, reach, inner=0.25, rise=rnd.uniform(0.0, 0.18), tone=0.95)
+    # The crown: the painted tree on crossed cards, and boughs all round it.
+    for k in range(2):
+        tree_card(m, "pine_a", math.tau * k / 4 + 0.5, 18.5, z=9.0, v0=0.2, tone=0.95 - 0.08 * k, wide=1.15)
+    for z, reach, n in ((10.5, 5.6, 5), (12.6, 5.0, 5), (14.8, 4.4, 4), (17.0, 3.6, 4), (19.2, 2.8, 3), (21.6, 2.0, 3)):
+        start = rnd.uniform(0, math.tau)
+        for k in range(n):
+            bough(m, start + math.tau * (k + rnd.uniform(-0.25, 0.25)) / n, z + rnd.uniform(-0.5, 0.5),
+                  reach * rnd.uniform(0.8, 1.2), inner=0.2, droop=rnd.uniform(0.22, 0.45), tone=rnd.uniform(0.72, 1.0))
+    export("big_pine", m, merge=False)
+
+
+def fern():
+    """A fern, about 1.2 m across: three crossed cards."""
+    rnd.seed(132)
+    m = Mesh()
+    w = 1.25
+    h = w / aspect("fern")
+    for k in range(3):
+        a = math.tau * k / 6 + 0.2
+        side = V(math.cos(a), math.sin(a), 0.0) * (w / 2)
+        lean = V(-math.sin(a), math.cos(a), 0.0) * 0.12
+        card(m, "fern", -side - lean, side - lean, side + lean + V(0, 0, h), -side + lean + V(0, 0, h), 0.8 - 0.05 * k,
+             top_tone=1.0 - 0.05 * k)
+    export("fern", m, merge=False)
 
 
 def log():
@@ -521,25 +618,317 @@ def bush():
 
 
 def tuft():
-    """A tuft of grass: blades about 0.5 m tall, seen from both sides."""
+    """A tuft of tall grass, about 0.8 m: two crossed cards."""
     rnd.seed(130)
     m = Mesh()
-    for k in range(7):
-        a = math.tau * k / 7 + rnd.uniform(-0.3, 0.3)
-        out = V(math.cos(a), math.sin(a), 0.0)
-        side = V(-out[1], out[0], 0.0)
-        foot = out * rnd.uniform(0.02, 0.14)
-        h = rnd.uniform(0.35, 0.62)
-        tip = foot + out * rnd.uniform(0.12, 0.3) + V(0, 0, h)
-        a0, b0 = foot - side * 0.05, foot + side * 0.05
-        cols = [mul(LEAF, 0.7), mul(LEAF, 0.7), vary(LEAF_LIGHT, 0.12)]
-        m.face([a0, b0, tip], cols)
-        m.face([b0, a0, tip], [cols[1], cols[0], cols[2]])
+    h = 0.8
+    w = h * aspect("grass")
+    for k in range(2):
+        a = math.pi * k / 2 + 0.5
+        side = V(math.cos(a), math.sin(a), 0.0) * (w / 2)
+        card(m, "grass", -side, side, side + V(0, 0, h), -side + V(0, 0, h), 0.8, top_tone=1.0)
     export("tuft", m, merge=False)
+
+
+# --- Things people left beside the road ------------------------------------
+# (docs/references/runner_fjord_pier.jpg, props_sheet.jpg.) Timber, rope and
+# iron like the rest of the track, drawn with the same material. Never in a
+# lane: on small stages outside the rail of a pier or bridge, and on the
+# ground beside a path.
+
+HAY = (0.88, 0.72, 0.30)
+CLAY = (0.74, 0.44, 0.30)
+CREAM = (0.86, 0.80, 0.62)
+STEEL = (0.60, 0.62, 0.66)
+
+
+def glow_uv(sway=0.0):
+    """UV that makes the track shader light a face up by itself (fire,
+    embers); `sway` 0..1 is how much it flickers sideways."""
+    return (sway, 0.995)
+
+
+def add(m, sub, at=(0, 0, 0), yaw=0.0, rot=None, scale=1.0):
+    """Puts the mesh `sub` into m, turned and moved."""
+    c, s_ = math.cos(yaw), math.sin(yaw)
+    r = np.array(((c, -s_, 0), (s_, c, 0), (0, 0, 1)), float)
+    if rot is not None:
+        r = r @ np.array(rot, float)
+    n = len(m.verts)
+    m.verts += [tuple(r @ (np.array(v) * scale) + np.array(at, float)) for v in sub.verts]
+    m.faces += [[i + n for i in f] for f in sub.faces]
+    m.uvs += sub.uvs
+    m.cols += sub.cols
+    m.smooth += sub.smooth
+
+
+def _rope_coil():
+    m = Mesh()
+    for j, (r, z) in enumerate(((0.42, 0.06), (0.36, 0.15), (0.3, 0.06))):
+        pts = [(r * math.cos(math.tau * k / 7 + j), r * math.sin(math.tau * k / 7 + j), z) for k in range(8)]
+        pole(m, pts, 0.06, ROPE_C, sides=3, wood=False, cap_ends=False, stripes=0.25)
+    pole(m, [(0.42, 0, 0.06), (0.62, 0.2, 0.05), (0.7, 0.5, 0.04)], 0.05, ROPE_C, sides=3, wood=False, cap_ends=False)
+    return m
+
+
+ROPE_C = mt.ROPE
+
+
+def _spear(m, foot, tip):
+    foot, tip = V(*foot), V(*tip)
+    pole(m, [foot, tip], 0.03, mt.TIMBER, sides=3, cap_ends=False)
+    d = unit(tip - foot)
+    side = unit(np.cross(d, V(0, 1, 0))) * 0.075
+    for s_ in (1, -1):
+        m.face([tip - side * s_, tip + side * s_, tip + d * 0.36][::s_], [mul(STEEL, 0.8), STEEL, mul(STEEL, 1.25)])
+
+
+def _axe(m, foot, tip):
+    foot, tip = V(*foot), V(*tip)
+    pole(m, [foot, tip], 0.035, mt.TIMBER_DARK, sides=3, cap_ends=False)
+    d = unit(tip - foot)
+    side = unit(np.cross(d, V(0, 1, 0)))
+    a, b = tip - d * 0.32, tip - d * 0.04
+    pts = [a, b, b + side * 0.3 + d * 0.1, a + side * 0.3 - d * 0.12]
+    for s_ in (1, -1):
+        m.face(pts[::s_], [mul(STEEL, 0.75), mul(STEEL, 0.75), mul(STEEL, 1.25), mul(STEEL, 1.25)][::s_])
+
+
+def _weapon_rack():
+    """A rack along y, 1.7 m long, with two spears and two axes leaning in it."""
+    m = Mesh()
+    for y in (-0.8, 0.8):
+        for x in (-0.34, 0.34):
+            beam(m, (x, y, 0.0), (0.0, y, 1.5), 0.1, 0.1, vary(mt.TIMBER_DARK, 0.06), up=(0, 1, 0), seg=3.0, caps=False)
+    beam(m, (0, -0.95, 1.5), (0, 0.95, 1.5), 0.11, 0.11, vary(mt.TIMBER, 0.05), seg=3.0)
+    beam(m, (0.18, -0.85, 0.55), (0.18, 0.85, 0.55), 0.08, 0.08, vary(mt.TIMBER, 0.05), seg=3.0, caps=False)
+    _spear(m, (0.4, -0.5, 0.0), (-0.06, -0.5, 2.25))
+    _spear(m, (0.42, 0.1, 0.0), (-0.06, 0.1, 2.05))
+    _axe(m, (0.36, -0.2, 0.0), (-0.04, -0.2, 1.72))
+    _axe(m, (0.38, 0.45, 0.0), (-0.04, 0.45, 1.66))
+    return m
+
+
+def _brazier():
+    """An iron fire basket on three legs, embers and flames in it. The flames
+    and embers light up by themselves and flicker (TrackArt's shader)."""
+    m = Mesh()
+    sides = 6
+    rings, cols = [], []
+    for z, r, k in ((0.52, 0.16, 0.7), (0.68, 0.36, 0.9), (0.86, 0.43, 1.15)):
+        rings.append([V(r * math.cos(math.tau * i / sides), r * math.sin(math.tau * i / sides), z) for i in range(sides)])
+        cols.append([mul(IRON, k * (1.0 + 0.25 * math.cos(math.tau * i / sides - 0.6))) for i in range(sides)])
+    lathe(m, rings, cols, smooth=False, bottom=((0, 0, 0.5), mul(IRON, 0.6)), away=(0, 0, 0.7))
+    for i in range(3):
+        a = math.tau * i / 3 + 0.3
+        pole(m, [(0.42 * math.cos(a), 0.42 * math.sin(a), 0.0), (0.22 * math.cos(a), 0.22 * math.sin(a), 0.6)], 0.04, IRON,
+             sides=3, wood=False, cap_ends=False)
+    # Embers.
+    rim = [V(0.4 * math.cos(math.tau * i / sides), 0.4 * math.sin(math.tau * i / sides), 0.84) for i in range(sides)]
+    for i in range(sides):
+        m.face([rim[i], rim[(i + 1) % sides], V(0, 0, 0.9)], [(0.75, 0.2, 0.05)] * 2 + [(1.0, 0.5, 0.1)], [glow_uv(0.0)] * 3,
+               away=(0, 0, 0))
+    # Flames: leaves of fire, crossed.
+    for i in range(3):
+        a = math.pi * i / 3 + 0.2
+        side = V(math.cos(a), math.sin(a), 0.0)
+        lean = V(rnd.uniform(-0.06, 0.06), rnd.uniform(-0.06, 0.06), 0.0)
+        tall = rnd.uniform(0.5, 0.68)
+        pts = [side * -0.26 + V(0, 0, 0.86), side * 0.26 + V(0, 0, 0.86), side * 0.15 + lean + V(0, 0, 0.86 + tall * 0.5),
+               lean * 2.5 + V(0, 0, 0.86 + tall), side * -0.15 + lean + V(0, 0, 0.86 + tall * 0.5)]
+        cs = [(1.0, 0.36, 0.05), (1.0, 0.36, 0.05), (1.0, 0.62, 0.1), (1.0, 0.86, 0.3), (1.0, 0.62, 0.1)]
+        uv = [glow_uv(0.0), glow_uv(0.0), glow_uv(0.5), glow_uv(1.0), glow_uv(0.5)]
+        for s_ in (1, -1):
+            m.face(pts[::s_], cs[::s_], uv[::s_])
+    return m
+
+
+def _shield_stand():
+    """A round shield on an easel, facing -y (towards the runner)."""
+    m = Mesh()
+    for x in (-0.36, 0.36):
+        beam(m, (x, -0.05, 0.0), (x * 0.3, 0.12, 1.3), 0.08, 0.08, vary(mt.TIMBER_DARK, 0.06), up=(0, 1, 0), seg=3.0, caps=False)
+    beam(m, (0.0, 0.62, 0.0), (0.0, 0.14, 1.25), 0.08, 0.08, vary(mt.TIMBER_DARK, 0.06), up=(1, 0, 0), seg=3.0, caps=False)
+    n = 10
+    c = V(0, -0.02, 0.72)
+    tilt = V(0, 0.16, 1.0)
+    tilt = unit(tilt)
+    right = V(1, 0, 0)
+
+    def at(r, i, out=0.0):
+        a = math.tau * i / n
+        return c + right * (r * math.cos(a)) + tilt * (r * math.sin(a)) + V(0, -1, 0.16) * out
+
+    for i in range(n):
+        j = (i + 1) % n
+        paint = BANNER if (i * 4 // n) % 2 == 0 else CREAM
+        m.face([at(0.5, i), at(0.5, j), at(0.44, j, 0.03), at(0.44, i, 0.03)], mul(mt.TIMBER_DARK, 0.8), away=c + V(0, 1, 0))
+        m.face([at(0.44, i, 0.03), at(0.44, j, 0.03), at(0.13, j, 0.05), at(0.13, i, 0.05)],
+               [mul(paint, 0.85), mul(paint, 0.85), paint, paint], away=c + V(0, 1, 0))
+        m.face([at(0.13, i, 0.05), at(0.13, j, 0.05), at(0.0, 0, 0.14)], [mul(STEEL, 0.8), mul(STEEL, 0.8), mul(STEEL, 1.3)],
+               away=c + V(0, 1, 0))
+    m.face([at(0.5, i) for i in range(n)], mul(mt.TIMBER_DARK, 0.6), away=c + V(0, -1, 0))
+    return m
+
+
+def _crate(size=0.8):
+    m = Mesh()
+    beam(m, (0, 0, 0), (0, 0, size), size, size, vary(mt.PLANK, 0.08), up=(0, 1, 0), seg=size, jit=0.01, ends=1.0)
+    h = size / 2
+    for y, way in ((-h - 0.02, 1), (h + 0.02, -1)):
+        beam(m, (-h * way, y, 0.06), (h * way, y, size - 0.06), 0.11, 0.05, vary(mt.TIMBER_DARK, 0.05), up=(0, 1, 0), seg=3.0,
+             caps=False)
+    for x in (-h - 0.02, h + 0.02):
+        beam(m, (x, -h, 0.06), (x, h, size - 0.06), 0.05, 0.11, vary(mt.TIMBER_DARK, 0.05), up=(1, 0, 0), seg=3.0, caps=False)
+    return m
+
+
+def _barrel(lying=False):
+    m = Mesh()
+    sides = 7
+    rings, cols = [], []
+    for z, r, tint in ((0.0, 0.31, mul(mt.TIMBER, 0.75)), (0.22, 0.39, mul(IRON, 1.1)), (0.46, 0.42, mul(mt.TIMBER, 1.1)),
+                       (0.7, 0.39, mul(IRON, 1.1)), (0.92, 0.31, mul(mt.TIMBER, 0.9))):
+        rings.append([V(r * math.cos(math.tau * i / sides), r * math.sin(math.tau * i / sides), z) for i in range(sides)])
+        cols.append([mul(tint, 0.82 + 0.3 * max(0.0, math.cos(math.tau * i / sides - 0.7))) for i in range(sides)])
+    lathe(m, rings, cols, top=((0, 0, 0.9), mul(mt.PLANK, 0.95)), bottom=((0, 0, 0.02), mul(mt.TIMBER_DARK, 0.6)),
+          away=(0, 0, 0.45))
+    return m
+
+
+def _hay_bale():
+    m = Mesh()
+    beam(m, (-0.55, 0, 0.27), (0.55, 0, 0.27), 0.62, 0.52, HAY, seg=0.55, jit=0.03, ends=0.95)
+    for x in (-0.26, 0.26):
+        beam(m, (x - 0.03, 0, 0.27), (x + 0.03, 0, 0.27), 0.66, 0.56, mt.ROPE_DARK, seg=1.0, jit=0.0, caps=False)
+    return m
+
+
+def _wheelbarrow():
+    """A wooden wheelbarrow, its wheel towards +y, 1.9 m long."""
+    m = Mesh()
+    beam(m, (0, -0.45, 0.5), (0, 0.4, 0.42), 0.62, 0.3, vary(mt.TIMBER, 0.06), seg=1.0, jit=0.015, ends=0.9)
+    # The hollow of the tray, painted dark.
+    m.face([V(-0.25, -0.38, 0.655), V(0.25, -0.38, 0.655), V(0.22, 0.32, 0.58), V(-0.22, 0.32, 0.58)],
+           mul(mt.TIMBER_DARK, 0.55), away=(0, 0, 0))
+    for x in (-0.27, 0.27):
+        beam(m, (x, -1.15, 0.6), (x * 0.5, 0.75, 0.3), 0.07, 0.08, vary(mt.TIMBER_DARK, 0.06), seg=3.0)
+        beam(m, (x, -0.4, 0.4), (x * 1.15, -0.5, 0.0), 0.07, 0.07, vary(mt.TIMBER_DARK, 0.06), up=(0, 1, 0), seg=3.0, caps=False)
+    n = 8
+    for x, way in ((-0.05, -1), (0.05, 1)):
+        ring = [V(x, 0.75 + 0.3 * math.cos(math.tau * i / n), 0.3 + 0.3 * math.sin(math.tau * i / n)) for i in range(n)]
+        for i in range(n):
+            m.face([ring[i], ring[(i + 1) % n], V(x + way * 0.02, 0.75, 0.3)],
+                   [mul(mt.TIMBER, 0.8), mul(mt.TIMBER, 0.8), mul(IRON, 1.2)], away=(0, 0.75, 0.3))
+    for i in range(n):
+        a0, a1 = math.tau * i / n, math.tau * (i + 1) / n
+        m.face([V(-0.05, 0.75 + 0.3 * math.cos(a0), 0.3 + 0.3 * math.sin(a0)), V(0.05, 0.75 + 0.3 * math.cos(a0), 0.3 + 0.3 * math.sin(a0)),
+                V(0.05, 0.75 + 0.3 * math.cos(a1), 0.3 + 0.3 * math.sin(a1)), V(-0.05, 0.75 + 0.3 * math.cos(a1), 0.3 + 0.3 * math.sin(a1))],
+               mul(IRON, 0.9), away=(0, 0.75, 0.3))
+    return m
+
+
+def _pot(r=0.26):
+    m = Mesh()
+    sides = 7
+    rings, cols = [], []
+    for z, k, tone in ((0.0, 0.55, 0.7), (0.16, 1.0, 0.95), (0.34, 0.95, 1.1), (0.45, 0.55, 0.85), (0.5, 0.68, 1.0)):
+        rings.append([V(r * k * math.cos(math.tau * i / sides), r * k * math.sin(math.tau * i / sides), z * r / 0.26)
+                      for i in range(sides)])
+        cols.append([mul(CLAY, tone * (0.85 + 0.25 * max(0.0, math.cos(math.tau * i / sides - 0.7)))) for i in range(sides)])
+    lathe(m, rings, cols, top=((0, 0, 0.44 * r / 0.26), (0.12, 0.09, 0.08)), away=(0, 0, 0.2))
+    return m
+
+
+def _mooring_post():
+    m = Mesh()
+    pole(m, [(0, 0, -0.5), (0.02, 0, 0.6), (0, 0, 1.25)], [0.2, 0.19, 0.17], vary(mt.TIMBER, 0.06), sides=6)
+    pole(m, [(0, 0, 0.78), (0, 0, 1.02)], 0.25, mt.ROPE, sides=6, wood=False, stripes=0.0)
+    pole(m, [(0.2, 0.05, 0.85), (0.5, 0.2, 0.3), (0.75, 0.5, 0.05), (0.6, 0.9, 0.04)], 0.05, mt.ROPE, sides=3, wood=False,
+         cap_ends=False, stripes=0.2)
+    return m
+
+
+def _stage():
+    """A small landing outside the rail: the origin on the deck edge at deck
+    height, +x outwards; 3.2 m along the road and 2.1 m out, on braces."""
+    m = Mesh()
+    y = -1.6
+    while y < 1.5:
+        w = rnd.uniform(0.5, 0.68)
+        beam(m, (0.22 + rnd.uniform(-0.04, 0.04), y + w / 2, -0.07), (2.32 + rnd.uniform(-0.08, 0.14), y + w / 2, -0.07),
+             w - 0.03, 0.12, vary(mt.PLANK, 0.1), seg=3.0, jit=0.012, ends=0.9)
+        y += w
+    for x in (0.55, 2.0):
+        beam(m, (x, -1.7, -0.27), (x, 1.7, -0.27), 0.2, 0.26, vary(mt.TIMBER_DARK, 0.05), seg=4.0)
+    for yy in (-1.3, 1.3):
+        beam(m, (2.05, yy, -0.4), (0.1, yy, -1.9), 0.16, 0.2, vary(mt.TIMBER_DARK, 0.05), up=(0, 1, 0), seg=4.0, caps=False)
+    return m
+
+
+def stage_arms():
+    """Weapons, a fire basket and a coil of rope."""
+    rnd.seed(141)
+    m = _stage()
+    add(m, _weapon_rack(), (1.75, -0.45, 0.0))
+    add(m, _brazier(), (0.95, 1.0, 0.0))
+    add(m, _rope_coil(), (0.85, -0.6, 0.0), yaw=0.8)
+    export("stage_arms", m)
+
+
+def stage_goods():
+    """Crates, a barrel and a shield on its stand."""
+    rnd.seed(142)
+    m = _stage()
+    add(m, _crate(0.8), (1.75, 0.95, 0.0), yaw=0.15)
+    add(m, _crate(0.62), (1.72, 0.9, 0.8), yaw=-0.3)
+    add(m, _crate(0.7), (0.95, 1.1, 0.0), yaw=0.5)
+    add(m, _barrel(), (1.8, -0.1, 0.0))
+    add(m, _shield_stand(), (1.1, -0.95, 0.0), yaw=-0.25)
+    export("stage_goods", m)
+
+
+def stage_farm():
+    """Hay bales, a wheelbarrow and a mooring post with its rope."""
+    rnd.seed(143)
+    m = _stage()
+    add(m, _hay_bale(), (1.6, 0.9, 0.0), yaw=0.1)
+    add(m, _hay_bale(), (1.55, 0.85, 0.52), yaw=-0.25)
+    add(m, _hay_bale(), (0.9, -1.05, 0.0), yaw=1.4)
+    add(m, _wheelbarrow(), (1.55, -0.45, 0.0), yaw=2.6)
+    add(m, _mooring_post(), (2.05, -1.45, 0.0), yaw=2.2)
+    add(m, _pot(0.22), (0.7, 0.2, 0.0))
+    export("stage_farm", m)
+
+
+def wheelbarrow():
+    """Left beside a path, a hay bale in it."""
+    rnd.seed(144)
+    m = _wheelbarrow()
+    add(m, _hay_bale(), (0.0, -0.05, 0.56), yaw=1.57, scale=0.7)
+    export("wheelbarrow", m)
+
+
+def pots():
+    """Clay pots beside a path, one fallen over."""
+    rnd.seed(145)
+    m = Mesh()
+    add(m, _pot(0.3), (0, 0, 0))
+    add(m, _pot(0.22), (0.55, 0.2, 0.0))
+    add(m, _pot(0.26), (-0.2, 0.6, 0.24), rot=((1, 0, 0), (0, 0, -1), (0, 1, 0)), yaw=0.7)
+    export("pots", m)
+
+
+def brazier():
+    """A fire basket on its own, for the ground."""
+    rnd.seed(146)
+    m = _brazier()
+    export("brazier", m)
 
 
 if __name__ == "__main__":
     os.makedirs(mt.OUT, exist_ok=True)
     for build in (trestle, trestle_far, trestle_narrow, trestle_top, trestle_crane, pier_bent, pier_narrow,
-                  banner_post, gallows, rock, cairn, cliff, pine, pine_far, big_pine, log, stump, bush, tuft):
+                  banner_post, gallows, rock, cairn, cliff, pine, pine_small, pine_far, big_pine, fern, log, stump, bush,
+                  tuft, stage_arms, stage_goods, stage_farm, wheelbarrow, pots, brazier):
         build()

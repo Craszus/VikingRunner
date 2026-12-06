@@ -9,8 +9,19 @@ const GROUND := "|ground" ## pool key of a chunk drawn as a path on the land
 const SPECIAL := ["bridge", "split", "merge", "fork", "gap_left", "gap_right"]
 ## Picked with equal chance; "gap" becomes gap_left or gap_right.
 const SPECIAL_PICKS := ["bridge", "split", "merge", "fork", "gap"]
-## Content nodes put in the tree per tick (see Chunk.attach_some).
-const ATTACH_PER_TICK := 12
+## Looks are built and put in the tree a little per tick (Chunk.work), the
+## nearest chunk first: for at most this many microseconds a tick while what
+## is being built is far off, more as the player gets nearer to it (WORK_AT,
+## metres ahead), and all of it at once inside MUST_BE_BUILT.
+const WORK_USEC := [3000, 2000, 1200]
+const WORK_AT := [60.0, 120.0]
+const MUST_BE_BUILT := 30.0
+## And the content of chunks left behind is freed for this long a tick.
+const TRASH_USEC := 400
+## Chunks of each kind built before the run starts (as a deck, where there
+## is something to build), so none is built while running: as many as can be
+## on the road at once.
+const POOLED := {"straight": 5, "left": 3, "right": 3, "ramp_up": 3, "ramp_down": 3}
 ## The village road: how far out it runs, and where its gate stands.
 const DETOUR_DRIFT := 9.0
 ## The big coin at the end of a side lane counts as this many coins.
@@ -58,6 +69,11 @@ var _heading := 0.0
 var _lane_last := {-1: -INF, 0: -INF, 1: -INF} ## s of the latest obstacle per lane
 var _height := 0.0
 var _since_fork := 99 ## chunks spawned since the latest fork
+var _starting := false ## building the road the run starts on: nothing fades in
+## To find hitches (tests, the debug panel): microseconds the latest tick
+## spent on making a chunk and its content, and on building looks.
+var spawn_usec := 0
+var work_usec := 0
 
 
 func setup(game_tuning: GameTuning, seed_value: int) -> void:
@@ -79,7 +95,18 @@ func setup(game_tuning: GameTuning, seed_value: int) -> void:
 	_prebuild()
 	if layouts.straight.is_empty():
 		push_error("No chunk layouts in " + LAYOUT_DIR)
+	_starting = true
 	update(0.0, tuning.start_speed)
+	_starting = false
+	# The road the run starts on is whole and in place from the first picture.
+	for chunk in chunks:
+		chunk.attach_all()
+
+
+## The clock everything fades in and out by (TrackArt: fading) runs on
+## whatever the game does: also on the start screen and while paused.
+func _physics_process(delta: float) -> void:
+	TrackArt.tick_clock(delta)
 
 
 ## Builds one chunk of every kind (and every road a fork can show) before
@@ -90,14 +117,27 @@ func _prebuild() -> void:
 	GroundArt.material()
 	for piece: String in ["trestle", "trestle_far", "trestle_narrow", "trestle_top", "trestle_crane", "pier_bent",
 			"pier_narrow", "banner_post", "gallows", "rock", "cairn", "cliff", "pine", "pine_far", "big_pine", "log",
-			"stump", "bush", "tuft", "house", "frame", "cross_beam"]:
+			"stump", "bush", "tuft", "house", "frame", "cross_beam", "pine_small", "fern", "stage_arms", "stage_goods",
+			"stage_farm", "wheelbarrow", "pots", "brazier"]:
 		TrackArt.mesh(piece)
-	# Two of each, since two of a kind can be on the road at once.
-	# And of each as a plank deck and as a path on the land (little is built
-	# for those: the ground is made as the chunk is used).
-	for copy in 2:
+	Fauna.mesh()
+	# Runes (coins) enough for the road ahead, so none is made while running.
+	var runes: Array[MeshInstance3D] = []
+	for i in 220:
+		runes.append(Shapes.coin())
+	for rune in runes:
+		Shapes.return_coin(rune)
+	# Both versions of the materials that have two (TrackArt.set_solid).
+	GroundArt.material(true)
+	TrackArt.material(false, true)
+	# Two of each, since two of a kind can be on the road at once (more of
+	# plain road: POOLED). And of each as a plank deck and as a path on the
+	# land (little is built for those: the ground is made as the chunk is used).
+	for copy in 5:
 		for kind: String in Chunk.KINDS:
 			for on_ground: bool in [false, true]:
+				if copy >= (POOLED.get(kind, 2) if not on_ground else 2):
+					continue
 				var chunk := Chunk.new()
 				chunk.setup(kind, tuning.lane_width, on_ground)
 				chunk.pool_key = kind + (GROUND if on_ground else "")
@@ -129,21 +169,32 @@ func update(player_s: float, speed: float) -> void:
 	# One chunk per tick at most, so the work never piles up into one frame,
 	# unless the road ahead is about to run out.
 	var spawned := 0
+	var spawn_began := Time.get_ticks_usec()
 	while not _fork_pending() and (
 			chunks.is_empty() or chunks.size() - 1 - _index_of(player_s) < tuning.chunks_ahead):
 		if spawned > 0 and chunks.size() - 1 - _index_of(player_s) >= 1:
 			break
 		_spawn(speed)
 		spawned += 1
-	# Content goes into the tree a little at a time, nearest chunk first;
-	# chunks the player is about to reach get all of theirs at once.
-	var budget := ATTACH_PER_TICK
-	var here := _index_of(player_s)
-	for i in range(here, chunks.size()):
-		if i <= here + 1:
-			chunks[i].attach_all()
-		else:
-			budget = chunks[i].attach_some(budget)
+	# Looks are built and content goes into the tree a little at a time,
+	# nearest chunk first, for a set time per tick (see WORK_USEC); a chunk
+	# the player is about to reach gets all of its at once.
+	var began := Time.get_ticks_usec()
+	spawn_usec = began - spawn_began
+	var deadline := -1
+	for i in range(_index_of(player_s), chunks.size()):
+		var chunk := chunks[i]
+		if not chunk.is_built():
+			var ahead := chunk.start_s - player_s
+			if ahead < MUST_BE_BUILT:
+				chunk.attach_all()
+			elif deadline < 0 or Time.get_ticks_usec() < deadline:
+				if deadline < 0:
+					deadline = began + WORK_USEC[0 if ahead < WORK_AT[0] else (1 if ahead < WORK_AT[1] else 2)]
+				chunk.work(deadline)
+		chunk.look_after(player_s)
+	Chunk.empty_trash(Time.get_ticks_usec() + TRASH_USEC)
+	work_usec = Time.get_ticks_usec() - began
 
 
 func frame_at(s: float) -> Transform3D:
@@ -230,6 +281,17 @@ func floor_at(s: float, lane: int, with_carts := true) -> float:
 	return result
 
 
+## Distance covered after t s: `pace` at first, then slowing evenly to rest
+## over the last `brake` metres of `whole`.
+static func _braked(t: float, whole: float, brake: float, pace: float) -> float:
+	var cruise := (whole - brake) / pace
+	if t <= cruise:
+		return maxf(t, 0.0) * pace
+	var tau := minf(t - cruise, 2.0 * brake / pace)
+	var slowing := pace * pace / (2.0 * brake)
+	return minf(whole - brake + pace * tau - 0.5 * slowing * tau * tau, whole)
+
+
 ## Starts and moves rolling barrels. Returns true when one should be heard.
 func update_moving(player_s: float, speed: float, delta: float) -> bool:
 	var warn := false
@@ -238,12 +300,22 @@ func update_moving(player_s: float, speed: float, delta: float) -> bool:
 		for o in chunk.obstacles:
 			var gap: float = o.s - player_s
 			if o.enter != 0 and o.x != o.target_x:
-				# Out of the side street, timed to be in the lane ENTER_DONE s early.
+				# Out of the side street, timed to be in the lane ENTER_DONE s early:
+				# it rolls out at its own pace and brakes to a stop over the last
+				# metres. Its time runs with the player's, so it lands on time.
 				var time_left := gap / maxf(speed, 1.0) - ObstacleTypes.ENTER_DONE
-				var way: float = absf(o.x - o.target_x)
+				var whole: float = absf(o.from_x - o.target_x)
 				var pace: float = ObstacleTypes.ENTER_SPEED[o.kind]
-				if way / pace >= time_left:
-					chunk.slide_in(o, maxf(pace, way / maxf(time_left, delta)) * delta)
+				var brake := minf(ObstacleTypes.ENTER_BRAKE, whole * 0.5)
+				var needs := (whole + brake) / pace # s for the whole way, braking included
+				if not o.has("enter_t") and needs >= time_left:
+					o.enter_t = maxf(time_left, delta)
+				if o.has("enter_t"):
+					var start: float = o.enter_t
+					var t := (start - time_left) * needs / start
+					# Never back: if the player slows, it just waits where it is.
+					var done := maxf(_braked(t, whole, brake, pace), absf(o.x - o.from_x))
+					chunk.slide_to(o, o.from_x + signf(o.target_x - o.from_x) * done)
 			if o.kind != "rolling":
 				continue
 			if not o.rolling and gap > 0.0 and gap / closing <= ObstacleTypes.ROLL_START:
@@ -316,15 +388,19 @@ func _spawn(speed: float) -> void:
 	chunk.transform = _next_transform
 	add_child(chunk)
 	chunk.reset_physics_interpolation()
+	# It fades in (TrackArt: fading); its content does as it is put in.
+	chunk.appear(TrackArt.NEVER if _starting else TrackArt.clock)
 	chunks.append(chunk)
 	_next_s += chunk.length
 	_next_transform = chunk.end_transform()
 	_fill(chunk, speed)
-	chunk.add_rails()
+	# What it looks like beyond its content is built later, a little per tick
+	# (Chunk.work): rails, crags, and what the environment adds.
+	chunk.later(chunk.add_rails)
 	# No crags where the road not taken at a fork sweeps off to the side.
 	_since_fork = 0 if kind == "fork" else _since_fork + 1
 	if _since_fork > 4:
-		chunk.add_scenery(roundi(chunk.start_s))
+		chunk.later(chunk.add_scenery.bind(roundi(chunk.start_s)))
 	chunk.dress()
 
 
@@ -600,7 +676,7 @@ func _shape_detour(chunk: Chunk) -> void:
 	# Every gate leads to the level you are up to, until it is finished.
 	var level := Settings.next_level
 	chunk.add_gate(DETOUR_GATE, side, tuning.lane_width, level)
-	chunk.add_village(DETOUR_GATE, tuning.lane_width, Levels.at(level).name.to_upper())
+	chunk.later(chunk.add_village.bind(DETOUR_GATE, tuning.lane_width, Levels.at(level).name.to_upper()))
 	gates_built += 1
 	gate_s = chunk.start_s + DETOUR_GATE
 
@@ -726,3 +802,4 @@ func _notification(what: int) -> void:
 		for list: Array in _pool.values():
 			for chunk: Chunk in list:
 				chunk.free()
+		Chunk.empty_trash(-1)

@@ -11,7 +11,7 @@ class_name Envs
 ## Only looks: the track's own generator never asks what the environment is.
 
 ## How far each texture layer is in GroundArt's array.
-const LAYERS := ["gravel", "mud", "flag", "grass", "floor", "rock", "earth"]
+const LAYERS := ["gravel", "mud", "flag", "grass", "floor", "rock", "earth", "trail", "trailfloor"]
 
 const FJORD_LOOK := {
 	"sky_top": Color(0.60, 0.72, 0.84), "sky_horizon": Color(0.86, 0.90, 0.93),
@@ -53,9 +53,13 @@ const DATA := {
 		"ground": true, "supports": "pier", "drop": -1.0, "length": Vector2(260.0, 360.0),
 		"next": ["trestle", "trestle", "shore", "pier"],
 		"sides": ["forest", "forest"],
-		"path": ["earth", "mud", "gravel"], "path_chance": [0.5, 0.2, 0.3],
-		"base": "floor", "ground_tint": Color(0.36, 0.44, 0.42), "path_tint": Color(0.40, 0.40, 0.40),
-		"tree_tint": Color(0.74, 0.88, 0.92),
+		"path": ["trail", "mud", "earth"], "path_chance": [0.62, 0.14, 0.24],
+		"base": "floor", "ground_tint": Color(0.36, 0.44, 0.42), "path_tint": Color(0.355, 0.37, 0.375),
+		"tree_tint": Color(0.74, 0.88, 0.92), "plant_tint": Color(0.70, 0.84, 0.80),
+		# The path is a narrow worn trail that winds within the lanes, the
+		# rest of it grown over with moss, needles and roots (looks only:
+		# the lanes are where they always are). 0: a plain road.
+		"trail": 1.0, "verge": "trailfloor",
 		"look": {
 			"sky_top": Color(0.42, 0.56, 0.62), "sky_horizon": Color(0.66, 0.78, 0.80),
 			"fog": Color(0.33, 0.48, 0.52), "fog_begin": 10.0, "fog_end": 130.0,

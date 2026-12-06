@@ -25,6 +25,7 @@ const ROLL_RADIUS := 0.45
 const ENTER_DONE := 1.2
 const WAGON_LENGTH := 2.2 ## sideways, so it fills one lane
 const ENTER_SPEED := {"barrel": 7.0, "cart": 6.0, "wall_cart": 6.0}
+const ENTER_BRAKE := 2.5 ## m over which it slows to a stop in its lane
 const CAN_ENTER := ["barrel", "cart", "wall_cart"]
 
 

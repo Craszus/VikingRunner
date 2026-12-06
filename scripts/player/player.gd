@@ -33,11 +33,21 @@ var _anim: AnimationPlayer
 ## Set by the 2D section ("run", "idle", "jump"); empty: the runner picks.
 var _jump_shown := -1.0 ## jump_time when the model was last posed
 var anim_speed := 1.0 ## 0 holds the pose (hanging still on a ladder)
+const ShieldGuardScript := preload("res://scripts/player/shield_guard.gd")
+var _guard: SkeletonModifier3D
+## The shield is up (2D sections): brought round from the back in front of the chest.
+var guard := false:
+	set(value):
+		guard = value
+		if _guard != null:
+			_guard.raised = value
 var anim_state := "":
 	set(value):
 		anim_state = value
 		if value != "":
 			_play(value)
+		else:
+			guard = false # back in the runner: shield on the back
 
 
 func setup(game_tuning: GameTuning) -> void:
@@ -57,6 +67,10 @@ func setup(game_tuning: GameTuning) -> void:
 		_body.visible = false
 		_head.visible = false
 		_anim = _model.find_children("*", "AnimationPlayer", true, false).front()
+		var skeletons := _model.find_children("*", "Skeleton3D", true, false)
+		if not skeletons.is_empty():
+			_guard = ShieldGuardScript.new()
+			skeletons[0].add_child(_guard)
 	_update_visual()
 
 

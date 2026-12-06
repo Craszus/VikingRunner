@@ -112,6 +112,8 @@ func speed_share(time: float) -> float:
 @export var pf_fall_gravity := 1.5 ## gravity times this when falling: snappier, less floaty
 @export var pf_axe_windup := 0.08 ## s into a swing before it hits
 @export var pf_axe_reach := 1.1 ## m in front of you
+@export var pf_block_speed := 0.35 ## walking speed times this with the shield up
+@export var pf_block_push := 4.0 ## m/s you slide back when something hits the shield
 @export var pf_rune_coins := 25 ## coins per rune found, paid at the way out
 @export var pf_all_runes_bonus := 100 ## coins for finding all three
 @export var pf_exit_distance := 200.0 ## m added to the score for finishing a section

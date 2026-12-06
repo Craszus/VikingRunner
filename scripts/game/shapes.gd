@@ -80,15 +80,98 @@ static func sized_box(size: Vector3, color: Color, at: Transform3D) -> MeshInsta
 	return node
 
 
-## A coin, reused from a pool when one is free.
+## The runner's coins are glowing gold runes floating over the road
+## (docs/references/runner_pier_runes.jpg): one card each that faces the
+## camera, with a rune of textures/runes.png on it (tools/
+## make_env_textures.py), bobbing and sparkling in the shader. They light
+## up by themselves: no lamps. Still "coins" to the game.
+const RUNE_SHADER := "
+shader_type spatial;
+render_mode unshaded, cull_disabled, depth_draw_never;
+uniform sampler2D runes : source_color, filter_linear_mipmap, repeat_disable;
+// Appears and goes softly, like the track (TrackArt: fading).
+global uniform float fade_clock;
+instance uniform vec4 fade_set : instance_index(0) = vec4(-100.0, 0.0, 0.0, 0.0);
+instance uniform float glyph : instance_index(1) = 0.0;
+varying float shown;
+varying float twinkle;
+varying vec2 spark_uv;
+void vertex() {
+	vec3 at = MODEL_MATRIX[3].xyz;
+	shown = clamp((fade_clock - fade_set.x) / 0.45, 0.0, 1.0);
+	if (fade_set.w > 0.0) {
+		shown *= 1.0 - smoothstep(fade_set.w - 14.0, fade_set.w, distance(at, CAMERA_POSITION_WORLD));
+	}
+	float size = length(MODEL_MATRIX[0].xyz);
+	float phase = glyph * 1.7 + fract(dot(floor(at.xz * 0.8), vec2(0.37, 0.61))) * TAU;
+	at.y += sin(TIME * 2.6 + phase) * 0.06 * size;
+	size *= 1.0 + 0.05 * sin(TIME * 3.4 + phase);
+	MODELVIEW_MATRIX = VIEW_MATRIX * mat4(INV_VIEW_MATRIX[0] * size, INV_VIEW_MATRIX[1] * size, INV_VIEW_MATRIX[2] * size, vec4(at, 1.0));
+	twinkle = pow(max(sin(TIME * 4.3 + phase * 3.0), 0.0), 5.0);
+	// The sparkles are the last picture, turned a quarter for every other rune.
+	vec2 s = UV - 0.5;
+	s = mod(glyph, 2.0) < 1.0 ? s : vec2(-s.y, s.x);
+	spark_uv = (s + 0.5 + vec2(3.0, 1.0)) * vec2(0.25, 0.5);
+	UV = (UV + vec2(mod(glyph, 4.0), floor(glyph / 4.0))) * vec2(0.25, 0.5);
+}
+void fragment() {
+	vec4 rune = texture(runes, UV);
+	vec4 spark = texture(runes, spark_uv);
+	float s = spark.a * twinkle;
+	ALBEDO = rune.rgb * 1.35 + spark.rgb * s * 1.5;
+	ALPHA = max(rune.a, s) * shown;
+}
+"
+const RUNE_COUNT := 6 ## runes for coins; the next picture is the rune stone
+const RUNE_STONE := 6.0
+const RUNE_RANGE := 100.0
+static var _rune_mesh: QuadMesh
+static var _runes_made := 0
+
+
+static func _rune(size: float, glyph: float) -> MeshInstance3D:
+	if _rune_mesh == null:
+		var shader := Shader.new()
+		shader.code = RUNE_SHADER
+		var m := ShaderMaterial.new()
+		m.shader = shader
+		m.set_shader_parameter("runes", load("res://textures/runes.png"))
+		_rune_mesh = QuadMesh.new()
+		_rune_mesh.size = Vector2.ONE
+		_rune_mesh.material = m
+	var node := MeshInstance3D.new()
+	node.mesh = _rune_mesh
+	node.scale = Vector3.ONE * size
+	node.cast_shadow = GeometryInstance3D.SHADOW_CASTING_SETTING_OFF
+	node.extra_cull_margin = 0.5
+	# A rune is a few pixels from further off than this: not worth a draw call each.
+	TrackArt.set_range(node, 0.0, RUNE_RANGE * size, 0.0)
+	node.set_instance_shader_parameter("glyph", glyph)
+	return node
+
+
+## A coin (a gold rune), reused from a pool when one is free.
 static func coin() -> MeshInstance3D:
 	if not _coin_pool.is_empty():
 		var node: MeshInstance3D = _coin_pool.pop_back()
 		node.visible = true
 		return node
-	var made := cylinder(0.3, 0.08, COIN)
-	made.cast_shadow = GeometryInstance3D.SHADOW_CASTING_SETTING_OFF
-	return made
+	# Runs of the same rune, a few in a row, then another.
+	_runes_made += 1
+	return _rune(1.05, float((_runes_made / 3 * 5 + _runes_made / 17) % RUNE_COUNT))
+
+
+## The big treasure: a rune stone with a glowing rune. Not pooled.
+static func treasure() -> MeshInstance3D:
+	return _rune(2.3, RUNE_STONE)
+
+
+## The rune for the HUD's coin counter.
+static func rune_icon() -> Texture2D:
+	var icon := AtlasTexture.new()
+	icon.atlas = load("res://textures/runes.png")
+	icon.region = Rect2(40, 28, 176, 200)
+	return icon
 
 
 ## Back to the pool; the caller has taken it out of the tree.

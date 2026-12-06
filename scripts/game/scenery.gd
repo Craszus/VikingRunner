@@ -119,6 +119,7 @@ var _mist := ShaderMaterial.new()
 var _textures := {}
 var _travel := Vector2.ZERO
 var _look := {}
+var _ravens: Node3D ## circling over the road (Fauna.flock)
 
 
 func build(_seed_value: int) -> void:
@@ -141,6 +142,9 @@ func build(_seed_value: int) -> void:
 	for ring: Array in [[150.0, 20.0, 5.0, 0.5], [270.0, 38.0, 4.0, 0.8], [430.0, 70.0, 3.0, 1.0]]:
 		var node := _instance(_wall(ring[0], ring[1], -1.0, 40, ring[2], ring[3]), _mist)
 		add_child(node)
+	# Ravens wheel in the air round the runner: one draw call for all.
+	_ravens = Fauna.flock(_seed_value)
+	add_child(_ravens)
 	set_look(Envs.FJORD_LOOK)
 
 
@@ -180,6 +184,8 @@ func set_look(look: Dictionary) -> void:
 func follow(at: Vector3, drop := 32.0) -> void:
 	var to := Vector3(at.x, at.y - drop, at.z)
 	global_position = to
+	# The ravens fly over the road, not over the water far below it.
+	_ravens.position.y = drop
 	_water.set_shader_parameter("travel", _travel)
 
 

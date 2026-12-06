@@ -79,9 +79,29 @@ var base_h := 0.0
 var pool_key := ""
 var art := {} ## from the track: sides_from, sides_to, seed, cap_start, cap_end
 var _supports := {} ## "trestle"/"pier" -> nodes under the deck, shown in that environment
-var _jobs: Array[Callable] = [] ## the land still to be built, one piece per tick (attach_some)
+## Looks still to be built, a little per tick (work()): each is called with
+## the time to stop at (Time.get_ticks_usec) and returns true once it is done.
+var _jobs: Array[Callable] = []
+## Looks only: the chunk is close by, so its wood and land are drawn without
+## the fading (TrackArt: fading), which they no longer need there.
+var near := false
+var _solid_own: Array[GeometryInstance3D] = [] ## what set_near() switches: of the deck, kept with the chunk
+var _solid: Array[GeometryInstance3D] = [] ## and of the content
+var _born := TrackArt.NEVER ## the fade clock when the chunk was put on the road
+var _settled_at := 0.0 ## and when the last of it has faded in
+var _stubs_gone_at := -1.0 ## fork: when the roads drawn past the branches have dissolved
+var _previews: Array[Node] = [] ## fork: what stands along those roads this time (_preview)
+## Fully inside this distance a settled chunk counts as close by.
+const NEAR_WITHIN := 108.0
+## Content of chunks that left the road, taken apart a few nodes per tick
+## (empty_trash): freeing a chunk's worth at once is a hitch.
+static var trash: Array[Node] = []
 ## Plain road, where side streets can come in.
 const STREETS := ["straight", "left", "right", "ramp_up", "ramp_down"]
+## Landings beside a deck (models/track/stage_*.glb), and where a raven
+## can perch on each.
+const STAGES := [["stage_arms", Vector3(1.75, 1.55, -0.1)], ["stage_goods", Vector3(1.72, 1.42, -0.9)],
+	["stage_farm", Vector3(2.05, 1.25, 1.45)]]
 
 
 func setup(chunk_kind: String, lane_width: float, on_ground := false) -> void:
@@ -218,44 +238,55 @@ func set_gap(drift_amount: float, height: float, in_from: float, hole_list: Arra
 	for hole in holes:
 		solid.append(Vector2(start, hole.x))
 		open.append(Vector2(hole.x - 0.2, hole.y + 0.2))
-		# A dark beam on each edge makes the hole easy to read.
-		for edge: float in [hole.x + 0.03, hole.y - 0.03]:
-			edges.add(TrackArt.surface(local_frame, outer, lift, edge))
 		start = hole.y
 	solid.append(Vector2(start, end))
+	# What it looks like is built later, a part per job (work()): the planks
+	# a stretch at a time, then beams and trestles, the rails, and the nodes.
 	for part in solid:
-		TrackArt.planks(deck, rng, local_frame, outer, width, lift, part.x, part.y, out)
-		for side_x: float in [-0.8, 0.8]:
-			TrackArt.stringers(beams, local_frame, func(o: float) -> float: return outer.call(o) + side_x,
-					lift, part.x, part.y)
-	# Its own trestles all the way, also where it is raised.
-	var bent_at := 5.0
-	while bent_at < end - 1.0:
-		if not open.any(func(h: Vector2) -> bool: return bent_at > h.x - 0.3 and bent_at < h.y + 0.3):
-			trestles.add(Transform3D(local_frame(bent_at).basis, TrackArt.point(local_frame, outer, lift, bent_at)))
-		bent_at += 12.5
-	# Rope rails: along the outside, and on the inside where it runs alone.
-	TrackArt.rail(posts, ropes, local_frame, func(o: float) -> float: return outer.call(o) + out * _lane_width * 0.5,
-			lift, out, 2.0, end - 2.0 if road_end > 0.0 else end - 2.0, open)
-	var joined := open.duplicate()
-	var from_o := 0.0
-	var o := 0.0
-	while o <= end:
-		var alone := drift(o) > 1.3
-		if alone and from_o >= 0.0:
-			joined.append(Vector2(from_o - 0.1, o))
-			from_o = -1.0
-		elif not alone and from_o < 0.0:
-			from_o = o
-		o += 1.0
-	if from_o >= 0.0:
-		joined.append(Vector2(from_o - 0.1, end + 1.0))
-	TrackArt.rail(posts, ropes, local_frame, func(o2: float) -> float: return outer.call(o2) - out * _lane_width * 0.5,
-			lift, -out, 2.0, end - 2.0, joined)
-	for batch: TrackArt.Batch in [deck, beams, edges, trestles, posts, ropes]:
-		var node := batch.node()
-		if node != null:
-			_attach(node)
+		var pieces := maxi(1, ceili((part.y - part.x) / 25.0))
+		for k in pieces:
+			var a := lerpf(part.x, part.y, float(k) / pieces)
+			var b := lerpf(part.x, part.y, float(k + 1) / pieces)
+			later(func() -> void: TrackArt.planks(deck, rng, local_frame, outer, width, lift, a, b, out))
+	later(func() -> void:
+		for hole in holes:
+			# A dark beam on each edge makes the hole easy to read.
+			for edge: float in [hole.x + 0.03, hole.y - 0.03]:
+				edges.add(TrackArt.surface(local_frame, outer, lift, edge))
+		for part in solid:
+			for side_x: float in [-0.8, 0.8]:
+				TrackArt.stringers(beams, local_frame, func(o: float) -> float: return outer.call(o) + side_x,
+						lift, part.x, part.y)
+		# Its own trestles all the way, also where it is raised.
+		var bent_at := 5.0
+		while bent_at < end - 1.0:
+			if not open.any(func(h: Vector2) -> bool: return bent_at > h.x - 0.3 and bent_at < h.y + 0.3):
+				trestles.add(Transform3D(local_frame(bent_at).basis, TrackArt.point(local_frame, outer, lift, bent_at)))
+			bent_at += 12.5)
+	later(func() -> void:
+		# Rope rails: along the outside, and on the inside where it runs alone.
+		TrackArt.rail(posts, ropes, local_frame, func(o: float) -> float: return outer.call(o) + out * _lane_width * 0.5,
+				lift, out, 2.0, end - 2.0 if road_end > 0.0 else end - 2.0, open)
+		var joined := open.duplicate()
+		var from_o := 0.0
+		var o := 0.0
+		while o <= end:
+			var alone := drift(o) > 1.3
+			if alone and from_o >= 0.0:
+				joined.append(Vector2(from_o - 0.1, o))
+				from_o = -1.0
+			elif not alone and from_o < 0.0:
+				from_o = o
+			o += 1.0
+		if from_o >= 0.0:
+			joined.append(Vector2(from_o - 0.1, end + 1.0))
+		TrackArt.rail(posts, ropes, local_frame, func(o2: float) -> float: return outer.call(o2) - out * _lane_width * 0.5,
+				lift, -out, 2.0, end - 2.0, joined))
+	later(func() -> void:
+		for batch: TrackArt.Batch in [deck, beams, edges, trestles, posts, ropes]:
+			var node := batch.node()
+			if node != null:
+				_attach(node))
 
 
 ## Lanes that layout rows use: not the high route or the lane that splits off.
@@ -280,29 +311,41 @@ func set_high_lane(lane: int) -> void:
 	var deck := TrackArt.Batch.new("plank")
 	var beams := TrackArt.Batch.new("stringer")
 	var legs := TrackArt.Batch.new("frame")
+	# What it looks like is built later, in two halves and then the rest (work()).
 	# A plank walk on legs; it starts just clear of the road it rises from.
-	TrackArt.planks(deck, rng, local_frame, x, _const(2.3 + TrackArt.SEAM), lift, HIGH_FROM + 0.3, HIGH_TO - 0.3, 2)
-	for side_x: float in [-0.85, 0.85]:
-		TrackArt.stringers(beams, local_frame, _const(lane_x(lane, _lane_width) + side_x), lift,
-				HIGH_FROM + 0.6, HIGH_TO - 0.6)
-	var at := HIGH_FROM + 3.0
-	while at < HIGH_TO - 2.0:
-		var h := floor_height(at, lane) - 0.4
-		if h > 0.3:
-			var top := TrackArt.point(local_frame, x, lift, at) - Vector3(0.0, 0.4, 0.0)
-			legs.add(Transform3D(local_frame(at).basis * Basis.from_scale(Vector3(1.0, h, 1.0)), top))
-		at += 3.5
-	for batch: TrackArt.Batch in [deck, beams, legs]:
-		_attach(batch.node())
+	var middle := (HIGH_FROM + HIGH_TO) * 0.5
+	later(func() -> void:
+		TrackArt.planks(deck, rng, local_frame, x, _const(2.3 + TrackArt.SEAM), lift, HIGH_FROM + 0.3, middle, 2))
+	later(func() -> void:
+		TrackArt.planks(deck, rng, local_frame, x, _const(2.3 + TrackArt.SEAM), lift, middle, HIGH_TO - 0.3, 2))
+	later(func() -> void:
+		for side_x: float in [-0.85, 0.85]:
+			TrackArt.stringers(beams, local_frame, _const(lane_x(lane, _lane_width) + side_x), lift,
+					HIGH_FROM + 0.6, HIGH_TO - 0.6)
+		var at := HIGH_FROM + 3.0
+		while at < HIGH_TO - 2.0:
+			var h := floor_height(at, lane) - 0.4
+			if h > 0.3:
+				var top := TrackArt.point(local_frame, x, lift, at) - Vector3(0.0, 0.4, 0.0)
+				legs.add(Transform3D(local_frame(at).basis * Basis.from_scale(Vector3(1.0, h, 1.0)), top))
+			at += 3.5
+		for batch: TrackArt.Batch in [deck, beams, legs]:
+			_attach(batch.node()))
 
 
 ## Commits a fork to its current side and drops everything on the other one.
 func choose() -> void:
 	chosen = true
 	path.curve = _make_curve()
-	_stubs[side].visible = false
-	_stubs[-side].visible = false
+	# The roads drawn past the branches dissolve while the real track (built
+	# from now on) and the road not taken appear in their place, pixel by
+	# pixel (TrackArt: fading); look_after() takes them away afterwards.
+	var now := TrackArt.clock
+	for way: int in [-1, 1]:
+		TrackArt.fade_tree(_stubs[way], now, true)
+	_stubs_gone_at = now + TrackArt.FADE_TIME
 	_others[-side].visible = true
+	TrackArt.fade_tree(_others[-side], now)
 	# Branch 0 is the shared stem before the roads part.
 	var mine := func(item: Dictionary) -> bool: return item.branch == side or item.branch == 0
 	obstacles.assign(obstacles.filter(mine))
@@ -320,10 +363,10 @@ func set_ramp(rise: float) -> void:
 		var stub_key := "stub %d %d" % [rise, way]
 		var exit_key := "exit %d" % way
 		if ground:
-			# The land past both branches is one piece, kept with the left one.
-			stub_key += " " + str(art.get("sides_to", ""))
+			stub_key = "land %d" % way
 			if not _road_cache.has(stub_key):
-				_road_cache[stub_key] = _ground_stub(rise) if way < 0 else _empty_road()
+				# (The land past both branches is made anew each time: _ground_preview.)
+				_road_cache[stub_key] = _empty_road()
 			if not _road_cache.has(exit_key):
 				_road_cache[exit_key] = _ground_exit(way)
 		if not _road_cache.has(stub_key):
@@ -335,7 +378,49 @@ func set_ramp(rise: float) -> void:
 		_others[way] = _road_cache[exit_key]
 		_stubs[way].visible = true
 		_others[way].visible = false
+		# They appear with the chunk (they may have dissolved the last time).
+		TrackArt.fade_tree(_stubs[way], _born)
+	_stubs_gone_at = -1.0
 	lean = -1.0
+	# What is seen along them is made for each use (not for a chunk in the pool).
+	if is_inside_tree():
+		for k in 4:
+			if ground:
+				_ground_preview(k, rise)
+			elif rise == 0.0:
+				later(_preview.bind(k))
+
+
+## Fork on a deck: rails and what stands along the roads drawn past both
+## branches, so that little changes when a branch is taken and the real
+## track takes their place. It is what plain road there will get (the chunk
+## after a fork is always plain road; further on it is a guess): the same
+## code places it, so where the guess is right the two are the same, and
+## one turns into the other unseen. Freed with the content.
+func _preview(k: int) -> void:
+	var ghost := Chunk.new()
+	ghost.kind = "straight"
+	ghost.length = KINDS.straight.length
+	ghost._lane_width = _lane_width
+	ghost.env = env
+	ghost.start_s = start_s + length + ghost.length * k
+	ghost.add_rails()
+	ghost._dress_deck()
+	var at := TrackArt.clock if _born != TrackArt.NEVER else TrackArt.NEVER
+	for way: int in [-1, 1]:
+		var holder := Node3D.new()
+		holder.position = Vector3(way * FORK_OFFSET, 0.0, -length - ghost.length * k)
+		for node: GeometryInstance3D in ghost._pending:
+			var copy: GeometryInstance3D = node if way > 0 else node.duplicate()
+			copy.set_instance_shader_parameter(&"fade_set", node.get_instance_shader_parameter(&"fade_set"))
+			TrackArt.set_fade(copy, at)
+			holder.add_child(copy)
+		_stubs[way].add_child(holder)
+		holder.reset_physics_interpolation()
+		_previews.append(holder)
+	ghost.path.free()
+	ghost._content.free()
+	ghost.free()
 
 
 ## Centre line of the road not taken, from the end of branch `way`.
@@ -382,23 +467,49 @@ func _ground_exit(way: int) -> Node3D:
 
 ## Fork on the land: the ground past the end of both branches, with the two
 ## paths running on (and up or down the ramp that follows), until the real
-## track is built there.
-func _ground_stub(rise: float) -> Node3D:
-	var road := _empty_road()
+## track is built there: stretch `k` of four, each as long as plain road,
+## built a little per tick (work()) and freed with the content.
+##
+## It is shaped and planted by the same code, from the same numbers, as the
+## plain road that will follow the branch taken (the chunk after a fork
+## always is; further on it is a guess). So the land and trees on the outer
+## side of either path are the very ones the real track gets there, and stay
+## as they are when it takes the stub's place; only what lies between the
+## two paths changes.
+func _ground_preview(k: int, rise: float) -> void:
+	var span: float = KINDS.straight.length
+	var far := length + span * k
 	var spec := _spec()
-	spec.from = length
-	spec.to = length + FORK_STUB
-	spec.coarse = 3.0
+	spec.from = 0.0
+	spec.to = span
+	spec.s0 = start_s + far
 	spec.cap_start = false
 	spec.cap_end = false
 	spec.sides_from = spec.sides_to
 	spec.frame = func(o: float) -> Transform3D:
-		return Transform3D(Basis.IDENTITY, Vector3(0.0, rise * smoothstep(0.0, 1.0, (o - length) / FORK_SLOPE_LENGTH), -o))
+		return Transform3D(Basis.IDENTITY,
+				Vector3(0.0, rise * smoothstep(0.0, 1.0, (far - length + o) / FORK_SLOPE_LENGTH), -far - o))
 	spec.apart = _const(FORK_OFFSET)
-	road.add_child(GroundArt.terrain(spec))
-	for node in GroundArt.dressing(spec, func(_o: float, _side: int, d: float) -> bool: return d > 9.0):
-		road.add_child(node)
-	return road
+	var holder := Node3D.new()
+	_stubs[-1].add_child(holder)
+	_previews.append(holder)
+	var put := func(node: Node3D) -> void:
+		TrackArt.fade_tree(node, TrackArt.clock if _born != TrackArt.NEVER else TrackArt.NEVER)
+		holder.add_child(node)
+		node.reset_physics_interpolation()
+	var land := GroundArt.TerrainJob.new(spec)
+	var dresser := GroundArt.DressJob.new(spec, func(_o: float, _side: int, _d: float) -> bool: return true)
+	_jobs.append(func(deadline: int) -> bool:
+		if not land.run(deadline):
+			return false
+		put.call(land.node)
+		return true)
+	_jobs.append(func(deadline: int) -> bool:
+		var done := dresser.run(deadline)
+		for node in dresser.nodes:
+			put.call(node)
+		dresser.nodes.clear()
+		return done)
 
 
 func _make_exit(points: Array[Vector3], lane_width: float) -> Node3D:
@@ -484,26 +595,49 @@ func add_village(gate_at: float, lane_width: float, title := "LANDSBY") -> void:
 					Vector3.ZERO))
 	for batch: TrackArt.Batch in [houses, pines, rocks]:
 		_attach(batch.node())
-	var sign_x := side * (lane_width * 1.5 + 1.7)
-	var sign_frame := local_frame(1.0)
-	_attach(Shapes.sized_box(Vector3(0.15, 2.4, 0.15), Shapes.ROOF,
-			sign_frame.translated_local(Vector3(sign_x, 1.2, 0.0))))
-	_attach(Shapes.sized_box(Vector3(2.6, 0.8, 0.1), Shapes.HOUSE.lightened(0.3),
-			sign_frame.translated_local(Vector3(sign_x, 2.5, 0.0))))
-	_attach(_label(title + " " + ("←" if side < 0 else "→"),
-			sign_frame.translated_local(Vector3(sign_x, 2.5, 0.06))))
-	_attach(_label(title, local_frame(gate_at).translated_local(
-			Vector3(lane_x_at(side, lane_width, gate_at), 5.2, 0.0))))
+	# A signpost where the road turns off, pointing the way, turned a little
+	# towards the runner so it reads from afar.
+	var sign_x := side * (lane_width * 1.5 + 1.9)
+	var post := local_frame(1.0).translated_local(Vector3(sign_x, 0.0, 0.0)) \
+			* Transform3D(Basis(Vector3.UP, -side * 0.25), Vector3.ZERO)
+	_attach(Shapes.sized_box(Vector3(0.18, 3.0, 0.18), SIGN_POST, post.translated_local(Vector3(0.0, 1.5, 0.0))))
+	_add_sign(title, post.translated_local(Vector3(side * 0.35, 2.55, 0.0)), side)
+	# The name on a board over the gate.
+	_add_sign(title, local_frame(gate_at).translated_local(Vector3(lane_x_at(side, lane_width, gate_at), 5.0, 0.15)), 0)
 
 
-func _label(text: String, at: Transform3D) -> Label3D:
+const SIGN_BOARD := Color(0.42, 0.27, 0.15)
+const SIGN_EDGE := Color(0.24, 0.14, 0.07)
+const SIGN_POST := Color(0.3, 0.19, 0.1)
+const SIGN_TEXT := Color(1.0, 0.84, 0.42)
+
+
+## A wooden board sized to its text, the text in gold on its face. `point`
+## -1 or 1 gives it an arrow tip on that side (the board then sits off
+## the post on that side); 0 a plain board centred on `at`.
+func _add_sign(text: String, at: Transform3D, point: int) -> void:
 	var label := Label3D.new()
 	label.text = text
 	label.font_size = 64
-	label.pixel_size = 0.009
-	label.outline_size = 12
-	label.transform = at
-	return label
+	label.pixel_size = 0.008
+	label.outline_size = 14
+	label.modulate = SIGN_TEXT
+	label.outline_modulate = SIGN_EDGE
+	label.double_sided = false
+	var font: Font = label.font if label.font != null else ThemeDB.fallback_font
+	var text_width := font.get_string_size(text, HORIZONTAL_ALIGNMENT_LEFT, -1, label.font_size).x * label.pixel_size
+	var height := 0.62
+	var width := text_width + 0.5
+	# The board, a darker frame behind it, and the tip.
+	var centre := at.translated_local(Vector3(point * width * 0.5, 0.0, 0.0))
+	_attach(Shapes.sized_box(Vector3(width + 0.08, height + 0.08, 0.08), SIGN_EDGE, centre.translated_local(Vector3(0.0, 0.0, -0.02))))
+	_attach(Shapes.sized_box(Vector3(width, height, 0.1), SIGN_BOARD, centre))
+	if point != 0:
+		var tip := height / sqrt(2.0)
+		_attach(Shapes.sized_box(Vector3(tip, tip, 0.1), SIGN_BOARD, centre.translated_local(Vector3(point * width * 0.5, 0.0, 0.0))
+				* Transform3D(Basis(Vector3.BACK, PI * 0.25), Vector3.ZERO)))
+	label.transform = centre.translated_local(Vector3(0.0, 0.0, 0.065))
+	_attach(label)
 
 
 func remove_obstacles(matching: Callable) -> void:
@@ -537,38 +671,127 @@ func clear_content() -> void:
 	chosen = false
 	side = -1
 	lean = -1.0
-	for child in _content.get_children():
-		_content.remove_child(child)
-		child.queue_free()
+	_solid.clear()
+	for holder in _previews:
+		holder.get_parent().remove_child(holder)
+		trash.append(holder)
+	_previews.clear()
+	# The rest is taken apart a few nodes per tick (empty_trash).
+	if _content.get_child_count() > 0:
+		remove_child(_content)
+		trash.append(_content)
+		_content = Node3D.new()
+		add_child(_content)
 
 
-## Content nodes are queued and put in the tree a few per tick by
-## attach_some(), so building a chunk never lands in one frame.
+## Frees what chunks left behind until the time (Time.get_ticks_usec) is up,
+## or all of it with `deadline` under 0.
+static func empty_trash(deadline: int) -> void:
+	while not trash.is_empty():
+		var heap := trash[-1]
+		var count := heap.get_child_count()
+		if count == 0:
+			heap.free()
+			trash.pop_back()
+		elif deadline < 0:
+			heap.free()
+			trash.pop_back()
+		else:
+			for i in mini(count, 4):
+				heap.get_child(count - 1 - i).free()
+		if deadline >= 0 and Time.get_ticks_usec() >= deadline:
+			return
+
+
+## Put on the road: all of it fades in from `at` on the fade clock
+## (TrackArt.NEVER: it is there at once).
+func appear(at: float) -> void:
+	_born = at
+	_settled_at = at + TrackArt.FADE_TIME
+	_stubs_gone_at = -1.0
+	near = true
+	set_near(false)
+	for child in get_children():
+		if child != _content and child != path:
+			TrackArt.fade_tree(child, at)
+
+
+## Looks only, every tick: the chunk is drawn without the fading once all of
+## it is there and close by, and a fork's stub roads go when they have dissolved.
+func look_after(player_s: float) -> void:
+	if _stubs_gone_at >= 0.0 and TrackArt.clock >= _stubs_gone_at:
+		_stubs_gone_at = -1.0
+		for way: int in _stubs:
+			_stubs[way].visible = false
+	if not near and start_s + length - player_s < NEAR_WITHIN and TrackArt.clock >= _settled_at and is_built():
+		set_near(true)
+
+
+func set_near(on: bool) -> void:
+	if near == on:
+		return
+	near = on
+	for list: Array in [_solid_own, _solid]:
+		for node: GeometryInstance3D in list:
+			node.material_override = node.get_meta(&"solid")[1 if on else 0]
+
+
+## Nothing of it is still to be built or put in the tree.
+func is_built() -> bool:
+	return _jobs.is_empty() and _pending.is_empty()
+
+
+## Queues looks to be built later (work()).
+func later(job: Callable) -> void:
+	_jobs.append(func(_deadline: int) -> bool:
+		job.call()
+		return true)
+
+
+## Content nodes are queued and put in the tree a little per tick by
+## work(), so building a chunk never lands in one frame.
 func _attach(node: Node3D) -> void:
 	_pending.append(node)
 
 
-## Puts up to `budget` queued nodes in the tree; returns what is left of it.
-func attach_some(budget: int) -> int:
-	# The land of a chunk far ahead is built a piece per tick, like its nodes
-	# are put in the tree: never all in one frame.
-	if not _jobs.is_empty() and budget > 0:
-		(_jobs.pop_front() as Callable).call()
-		if budget < (1 << 20):
-			return 0
-		return attach_some(budget)
-	while budget > 0 and not _pending.is_empty():
-		var node: Variant = _pending.pop_front()
-		if is_instance_valid(node) and node.get_parent() == null and not node.is_queued_for_deletion():
-			_content.add_child(node)
-			node.reset_physics_interpolation()
-			budget -= 1
-	return budget
+## Builds queued looks and puts queued nodes in the tree until the time
+## (Time.get_ticks_usec) is `deadline`. Returns true when nothing is left.
+## Each node fades in from the moment it is put in (TrackArt: fading).
+func work(deadline: int) -> bool:
+	var at := TrackArt.NEVER if _born == TrackArt.NEVER or near else TrackArt.clock
+	while true:
+		var put := 0
+		for node: Variant in _pending:
+			put += 1
+			if is_instance_valid(node) and node.get_parent() == null and not node.is_queued_for_deletion():
+				TrackArt.fade_tree(node, at)
+				if node.has_meta(&"solid"):
+					_solid.append(node)
+					if near:
+						node.material_override = node.get_meta(&"solid")[1]
+				_content.add_child(node)
+				node.reset_physics_interpolation()
+				_settled_at = maxf(_settled_at, at + TrackArt.FADE_TIME)
+				if put % 6 == 0 and Time.get_ticks_usec() >= deadline:
+					break
+		if put == _pending.size():
+			_pending.clear()
+		else:
+			_pending = _pending.slice(put)
+			return false
+		if _jobs.is_empty():
+			return true
+		if Time.get_ticks_usec() >= deadline:
+			return false
+		if (_jobs[0] as Callable).call(deadline):
+			_jobs.pop_front()
+	return true
 
 
-## Everything queued goes in now (tests, and a chunk the player is about to reach).
+## Everything queued is built and goes in now (tests, the start, and a
+## chunk the player is about to reach).
 func attach_all() -> void:
-	attach_some(1 << 30)
+	work(1 << 62)
 
 
 func add_obstacle(obstacle_kind: String, offset: float, lane: int, lane_width: float) -> Dictionary:
@@ -603,8 +826,14 @@ func enter_from_side(o: Dictionary, from: int, lane_width: float) -> void:
 
 
 func slide_in(o: Dictionary, distance: float) -> void:
+	slide_to(o, move_toward(o.x, o.target_x, distance))
+
+
+## Puts an obstacle coming out of a side street at x (snapped onto its lane
+## when within a millimetre); a barrel turns as far as it rolled.
+func slide_to(o: Dictionary, x: float) -> void:
 	var before: float = o.x
-	o.x = move_toward(o.x, o.target_x, distance)
+	o.x = o.target_x if absf(x - o.target_x) < 0.001 else x
 	if o.kind == "barrel":
 		o.node.get_child(0).rotation.z -= (o.x - before) / ObstacleTypes.ROLL_RADIUS
 	_place_entering(o)
@@ -618,6 +847,10 @@ func _place_entering(o: Dictionary) -> void:
 ## A short street off the side of the road, with a house on each corner.
 func _add_street(offset: float, from: int, lane_width: float) -> void:
 	_streets.append(Vector2(offset, from))
+	later(_build_street.bind(offset, from, lane_width))
+
+
+func _build_street(offset: float, from: int, lane_width: float) -> void:
 	var frame := local_frame(offset)
 	var edge := lane_width * 1.5
 	var street_width := 4.5
@@ -652,19 +885,19 @@ func add_coin(offset: float, lane: int, lane_width: float, lift := 0.0) -> void:
 	var node := Shapes.coin()
 	var x := lane_x_at(lane, lane_width, offset)
 	var y := floor_height(offset, lane) + lift
-	node.transform = local_frame(offset).translated_local(Vector3(x, y + 0.8, 0.0))
-	node.rotate_object_local(Vector3.RIGHT, PI / 2.0)
+	# A rune on a card that faces the camera by itself: only where it is and
+	# how big matter (the pool hands back cards of any size).
+	node.transform = Transform3D(Basis.from_scale(node.scale), local_frame(offset) * Vector3(x, y + 0.85, 0.0))
 	_attach(node)
 	coins.append({"s": start_s + offset, "x": x, "y": y, "node": node, "taken": false, "branch": side})
 
 
-## A big coin worth `value` coins (not pooled).
+## A rune stone worth `value` coins (not pooled).
 func add_treasure(offset: float, lane: int, lane_width: float, value: int) -> void:
-	var node := Shapes.cylinder(0.65, 0.16, Shapes.COIN.lightened(0.15))
+	var node := Shapes.treasure()
 	var x := lane_x_at(lane, lane_width, offset)
 	var y := floor_height(offset, lane)
-	node.transform = local_frame(offset).translated_local(Vector3(x, y + 1.0, 0.0))
-	node.rotate_object_local(Vector3.RIGHT, PI / 2.0)
+	node.transform = Transform3D(Basis.from_scale(node.scale), local_frame(offset) * Vector3(x, y + 1.15, 0.0))
 	_attach(node)
 	coins.append({"s": start_s + offset, "x": x, "y": y, "node": node, "taken": false, "branch": side, "value": value})
 
@@ -782,6 +1015,8 @@ func _build_ground(lane_width: float) -> void:
 		var node := batch.node()
 		if node != null:
 			add_child(node)
+			if node.has_meta(&"solid"):
+				_solid_own.append(node)
 	_add_supports(self, trestles)
 
 
@@ -812,8 +1047,9 @@ func _add_supports(parent: Node3D, places: Array[Transform3D], far_only := false
 		var node := batch.node()
 		if node == null:
 			continue
-		node.visibility_range_begin = entry[2]
-		node.visibility_range_end = entry[3]
+		if entry[2] > 0.0 or entry[3] > 0.0:
+			# The tower turns into the plain frame pixel by pixel (TrackArt: fading).
+			TrackArt.set_range(node, entry[2], entry[3], node.multimesh.get_aabb().size.length() * 0.5)
 		node.visible = Envs.DATA[env].supports == entry[0]
 		parent.add_child(node)
 		if not _supports.has(entry[0]):
@@ -997,7 +1233,7 @@ func dress() -> void:
 	if ground:
 		_dress_ground()
 	else:
-		_dress_deck()
+		later(_dress_deck)
 
 
 func _dress_deck() -> void:
@@ -1015,6 +1251,19 @@ func _dress_deck() -> void:
 	var street_near := func(o: float, side: int, room: float) -> bool:
 		return _streets.any(func(st: Vector2) -> bool: return absf(st.x - o) < room and (side == 0 or int(st.y) == side))
 	var offsets := _bent_offsets()
+	# Small landings outside the rail with what people left there: weapon
+	# racks, a fire basket, rope, crates, barrels, shields, hay, a
+	# wheelbarrow (runner_fjord_pier.jpg), and now and then a raven
+	# perched on them. Never in a lane: beyond the edge of the deck.
+	var ravens := Fauna.Herd.new()
+	var stage := func(o: float, side: int) -> void:
+		var at := deck_frame(o).translated_local(Vector3(side * _lane_width * 1.5, 0.0, 0.0))
+		if side < 0:
+			at = at * Transform3D(Basis(Vector3.UP, PI), Vector3.ZERO)
+		var pick := rng.randi() % STAGES.size()
+		add.call(STAGES[pick][0], at, Color.WHITE.darkened(rng.randf() * 0.1))
+		if rng.randf() < 0.45:
+			ravens.rest(Fauna.RAVEN_PERCH, at * (STAGES[pick][1] as Vector3), rng.randf_range(0.85, 1.1), rng.randf())
 	if supports == "trestle":
 		# Only over plain road at its full width: nothing else stands there.
 		if not STREETS.has(kind) and kind != "bridge":
@@ -1032,7 +1281,16 @@ func _dress_deck() -> void:
 					side = -side
 				if not street_near.call(o, side, 6.0):
 					add.call("trestle_crane", place if side > 0 else place * Transform3D(Basis(Vector3.UP, PI), Vector3.ZERO))
+				# A landing across the road from the hoist.
+				if STREETS.has(kind) and rng.randf() < 0.8 and not street_near.call(o, -side, 7.5):
+					stage.call(o, -side)
 	else:
+		# Landings at the piles (their heads stand up through the planks).
+		if STREETS.has(kind) or out != 0:
+			for i in offsets.size():
+				var side := -out if out != 0 else (1 if (i + roundi(start_s / 10.0)) % 2 == 0 else -1)
+				if rng.randf() < 0.8 and not street_near.call(offsets[i], side, 7.5) and offsets[i] < length - 3.0:
+					stage.call(offsets[i], side)
 		# Tall posts with rune banners, and now and then a gallows with ropes,
 		# between the piles on alternate sides.
 		var step := length / maxf(offsets.size(), 1.0)
@@ -1054,10 +1312,17 @@ func _dress_deck() -> void:
 			at = at * Transform3D(Basis(Vector3.UP, rng.randf_range(-0.12, 0.12)), Vector3.ZERO)
 			if rng.randf() < 0.28:
 				add.call("gallows", at)
+				if rng.randf() < 0.3:
+					ravens.rest(Fauna.RAVEN_PERCH, at * Vector3(-1.2, 5.6, 0.0), rng.randf_range(0.85, 1.1), rng.randf())
 			else:
 				add.call("banner_post", at, [Color.WHITE, Color(1.0, 0.9, 0.85), Color(0.9, 0.9, 0.95)][rng.randi() % 3])
+				if rng.randf() < 0.22:
+					ravens.rest(Fauna.RAVEN_PERCH, at * Vector3(0.06, 5.3, 0.0), rng.randf_range(0.85, 1.1), rng.randf())
 	for batch: TrackArt.Batch in batches.values():
 		_attach(batch.node())
+	var perched := ravens.node(TrackArt.LOD_AT)
+	if perched != null:
+		_attach(perched)
 
 
 ## How the land of this chunk is shaped (see GroundArt.Spec).
@@ -1097,7 +1362,14 @@ func _spec() -> GroundArt.Spec:
 
 func _dress_ground() -> void:
 	var spec := _spec()
-	_jobs.append(func() -> void: _attach(GroundArt.terrain(spec)))
+	# The land first, before what the content queued (a side lane's planks,
+	# houses); a few rows at a time.
+	var land := GroundArt.TerrainJob.new(spec)
+	_jobs.push_front(func(deadline: int) -> bool:
+		if not land.run(deadline):
+			return false
+		_attach(land.node)
+		return true)
 	var out := gap_side()
 	var village := not gate.is_empty()
 	var clear := func(o: float, side: int, d: float) -> bool:
@@ -1109,21 +1381,33 @@ func _dress_ground() -> void:
 		if spec.dip.is_valid() and spec.dip.call(o) > 0.03:
 			return false
 		return true
-	_jobs.append(func() -> void:
-		for node in GroundArt.dressing(spec, clear):
+	var dresser := GroundArt.DressJob.new(spec, clear)
+	_jobs.append(func(deadline: int) -> bool:
+		var done := dresser.run(deadline)
+		for node in dresser.nodes:
 			_attach(node)
+		dresser.nodes.clear()
+		return done)
+	later(func() -> void:
+		var animals := GroundArt.fauna(spec, clear)
+		if animals != null:
+			_attach(animals)
 		if spec.sides_to.has("forest"):
 			_attach(GroundArt.shafts(spec, Color(0.30, 0.30, 0.20))))
 	if kind == "merge":
-		# Boulders pinch the path down to one lane.
-		var rocks := TrackArt.Batch.new("rock")
-		var rng := _art_rng(roundi(start_s))
-		var o := 5.0
-		while o < length - 4.0:
-			for side: float in [-1.0, 1.0]:
-				var x := side * (_width_at(o, _lane_width) * 0.5 + rng.randf_range(0.9, 1.5))
-				if absf(x) < _lane_width * 1.5 + 1.0:
-					rocks.add(local_frame(o).translated_local(Vector3(x, -0.15, 0.0)) * Transform3D(
-							Basis(Vector3.UP, rng.randf() * TAU) * Basis.from_scale(Vector3.ONE * rng.randf_range(0.7, 1.2)), Vector3.ZERO))
-			o += rng.randf_range(2.2, 3.4)
-		_attach(rocks.node())
+		later(_merge_rocks)
+
+
+## Boulders pinch the path down to one lane (a merge on the land).
+func _merge_rocks() -> void:
+	var rocks := TrackArt.Batch.new("rock")
+	var rng := _art_rng(roundi(start_s))
+	var o := 5.0
+	while o < length - 4.0:
+		for side: float in [-1.0, 1.0]:
+			var x := side * (_width_at(o, _lane_width) * 0.5 + rng.randf_range(0.9, 1.5))
+			if absf(x) < _lane_width * 1.5 + 1.0:
+				rocks.add(local_frame(o).translated_local(Vector3(x, -0.15, 0.0)) * Transform3D(
+						Basis(Vector3.UP, rng.randf() * TAU) * Basis.from_scale(Vector3.ONE * rng.randf_range(0.7, 1.2)), Vector3.ZERO))
+		o += rng.randf_range(2.2, 3.4)
+	_attach(rocks.node())

@@ -147,7 +147,8 @@ func _warm_up_shaders() -> void:
 	warm.position = Vector3(0.0, 0.0, -2.0)
 	warm.scale = Vector3.ONE * 0.002
 	camera.add_child(warm)
-	var kinds: Array = ObstacleTypes.DATA.keys() + ["gate", "barrel_lying"]
+	# (The wagon too: its model was first loaded mid-run, a hitch of its own.)
+	var kinds: Array = ObstacleTypes.DATA.keys() + ["gate", "barrel_lying", "wagon"]
 	for kind: String in kinds:
 		warm.add_child(ObstacleTypes.build(kind))
 	for node: Node3D in [PlatformArt.crate(), EnemyArt.build("wolf"), EnemyArt.build("vette"),
@@ -165,8 +166,20 @@ func _warm_up_shaders() -> void:
 		road.material_override = Props.road(both)
 		warm.add_child(road)
 	warm.add_child(Shapes.cylinder(0.3, 0.08, Shapes.COIN))
+	# The runes (coins) and the animals beside the road have shaders of their own.
+	warm.add_child(Shapes.treasure())
+	var animals := Fauna.Herd.new()
+	animals.rest(Fauna.BOAR, Vector3.ZERO)
+	warm.add_child(animals.node())
+	# The track's own materials, each the way it is drawn: many copies at
+	# once, fading and not, and the land, trees and light of the forest,
+	# which the run may not reach for minutes.
+	warm.add_child(TrackArt.warm_up())
 	var label := Label3D.new()
-	label.text = "LANGHUSET"
+	# Every letter the signs can show, at their size: drawing a letter for the
+	# first time makes its picture, a hitch when the first sign comes into view.
+	label.text = "ABCDEFGHIJKLMNOPQRSTUVWXYZÆØÅ ←→0123456789"
+	label.font_size = 64
 	label.outline_size = 12
 	warm.add_child(label)
 	get_tree().create_timer(0.3).timeout.connect(warm.queue_free)
@@ -445,7 +458,7 @@ func _open_room() -> void:
 	if not Settings.seen_platform:
 		Settings.seen_platform = true
 		Settings.save()
-		hud.show_hint("Piler: gå og klatre   •   Hopp: hold for høyere\nØks: hugg fiender og trekk i spaker   •   Ned + hopp: gjennom planker", 7.0)
+		hud.show_hint("Spak: gå, klatre, ned + hopp gjennom planker   •   Hopp: hold for høyere\nØks: hugg og trekk i spaker   •   Skjold: hold for å stoppe angrep forfra", 8.0)
 	Sound.music("village")
 
 

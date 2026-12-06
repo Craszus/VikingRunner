@@ -40,8 +40,11 @@ func _ready() -> void:
 	var coin_row := HBoxContainer.new()
 	coin_row.add_theme_constant_override("separation", 10)
 	var coin := TextureRect.new()
-	coin.texture = UiTheme._dot(UiTheme.GOLD, 30)
-	coin.stretch_mode = TextureRect.STRETCH_KEEP_CENTERED
+	# The runner's coins are gold runes.
+	coin.texture = Shapes.rune_icon()
+	coin.expand_mode = TextureRect.EXPAND_IGNORE_SIZE
+	coin.stretch_mode = TextureRect.STRETCH_KEEP_ASPECT_CENTERED
+	coin.custom_minimum_size = Vector2(34, 38)
 	coin_row.add_child(coin)
 	_coins.add_theme_font_size_override("font_size", 32)
 	_coins.add_theme_color_override("font_color", UiTheme.GOLD)

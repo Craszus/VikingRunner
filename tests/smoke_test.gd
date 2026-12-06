@@ -959,6 +959,63 @@ func _test_enemies(make: Callable, tu: GameTuning) -> void:
 		pf.step(DT, {})
 	_check(draug.harmful() and draug.hp == 2, "and gets up again")
 	pf.queue_free()
+	# Shield: the viking's swing rings off it from the front, and he is spent.
+	pair = put.call("viking", 10.5, -1)
+	pf = pair[0]
+	viking = pair[1]
+	pf.facing = 1
+	hearts = pf.hearts
+	swung = false
+	var spent := false
+	for i in 120:
+		pf.pos = Vector2(viking.pos.x - 1.3, 1.0)
+		pf.step(DT, {"block": true})
+		swung = swung or viking.state == "windup"
+		spent = spent or (swung and viking.state == "rest")
+	_check(swung and spent and pf.hearts == hearts, "the shield takes the viking's swing (hearts %d of %d)" % [pf.hearts, hearts])
+	pf.queue_free()
+	# A wolf's lunge: blocked from the front, but it gets you from behind.
+	for behind: bool in [false, true]:
+		pair = put.call("wolf", 11.5, -1)
+		pf = pair[0]
+		pf.pos = Vector2(8.5, 1.0)
+		pf.facing = -1 if behind else 1
+		hearts = pf.hearts
+		var rang := false
+		for i in 240:
+			pf.step(DT, {"block": true})
+			rang = rang or pf._clang > 0.0
+		var kept := pf.hearts == hearts and rang
+		_check(kept != behind, "a wolf's lunge %s (hearts %d of %d)" % ["gets you from behind" if behind else "bounces off the shield", pf.hearts, hearts])
+		pf.queue_free()
+	# A rune bolt is caught on the shield.
+	pair = put.call("volve", 14.5, -1)
+	pf = pair[0]
+	pf.pos = Vector2(8.5, 1.0)
+	pf.facing = 1
+	hearts = pf.hearts
+	cast = false
+	for i in 200:
+		pf.step(DT, {"block": true})
+		cast = cast or not pf.bolts.is_empty()
+	_check(cast and pf.hearts == hearts, "the shield catches the volve's bolt")
+	# Shield up: no axe, slower walk, and you keep facing the danger.
+	pf.pos = Vector2(5.5, 1.0)
+	pf.vel = Vector2.ZERO
+	var swings := pf._swing
+	pf.step(DT, {"block": true, "action_pressed": true})
+	for i in 30:
+		pf.step(DT, {"block": true, "left": true})
+	_check(pf._swing == swings and pf.facing == 1 and absf(pf.vel.x) < pf.tuning.pf_run_speed * 0.5,
+		"with the shield up: no swing, backs off slowly (%.1f m/s), still facing forward" % absf(pf.vel.x))
+	pf.queue_free()
+	# The stick: sideways walks, up and down only with a firm, mostly upright push.
+	var d := TouchPad.directions(Vector2(0.6, -0.2))
+	var u := TouchPad.directions(Vector2(0.1, -0.9))
+	var diag := TouchPad.directions(Vector2(0.8, 0.5))
+	var rest := TouchPad.directions(Vector2(0.1, 0.1))
+	_check(d.right and not d.up and u.up and not u.right and diag.right and not diag.down
+		and not (rest.left or rest.right or rest.up or rest.down), "the stick walks, climbs and drops as meant")
 
 
 ## Checks a level can be played through, roughly: places you can stand,
@@ -1051,16 +1108,25 @@ func _test_side_entry(kind: String) -> void:
 	var off_road := absf(o.x) > 3.75 * 1.5
 	var still_waiting := true
 	var settled_at := -1.0
+	var fastest := 0.0
+	var last_step := 0.0
 	while game.run.distance < o.s:
+		var before: float = o.x
 		game.step(DT)
 		var seconds: float = (o.s - game.run.distance) / game.run.speed()
 		if seconds > 3.5 and o.x != o.from_x:
 			still_waiting = false
+		var moved := absf(o.x - before)
+		fastest = maxf(fastest, moved)
+		if settled_at < 0.0 and moved > 0.0:
+			last_step = moved
 		if settled_at < 0.0 and o.x == o.target_x:
 			settled_at = seconds
 	_check(off_road and still_waiting, "%s waits in the side street (x %.1f)" % [kind, o.from_x])
 	_check(settled_at >= ObstacleTypes.ENTER_DONE - 0.05,
 		"%s is in its lane %.2f s before the player" % [kind, settled_at])
+	_check(fastest > 0.0 and last_step < fastest * 0.35,
+		"%s slows down before it stops (last step %.3f m, fastest %.3f m)" % [kind, last_step, fastest])
 	game.free()
 
 

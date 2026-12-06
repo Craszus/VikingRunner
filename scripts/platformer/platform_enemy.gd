@@ -104,6 +104,17 @@ func take_hit(from_x: float, stomp: bool) -> bool:
 	return true
 
 
+## Bounced off the player's shield: knocked back, no damage. A viking's
+## swing is spent.
+func shove(from_x: float) -> void:
+	var side := 1 if from_x > pos.x else -1
+	vel = Vector2(-side * 4.0, 2.0)
+	_knock = 0.25
+	if (kind == "viking" and state == "swing") or (kind == "wolf" and state == "lunge"):
+		state = "rest"
+		timer = 0.7
+
+
 func step(dt: float, s: PlatformSection) -> void:
 	_flash = maxf(_flash - dt, 0.0)
 	_knock = maxf(_knock - dt, 0.0)

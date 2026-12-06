@@ -43,4 +43,11 @@ Stilen er en blanding av Peter Madsens *Valhalla* (uttrykksfulle proporsjoner, v
 - **Overgangen:** `transition_longhouse.jpg`, inngangen til langhuset med trapp, fakler og runer.
 - **Gjenstander:** `props_sheet.jpg`.
 - **Figurer:** `viking_turnaround.jpg`, `troll_turnaround.jpg`, `enemy_*.jpg`.
-- **2D-delen:** `platformer_cliffs.jpg`.
+- **2D-delen:** `platformer_cliffs.jpg`, og de fem 2,5D-bildene under.
+
+### 2,5D-referanser (fra brukeren, 2026-12-06)
+1. **`25d_gravhaug.jpg`, gravhaug.** Hovedreferansen for 2,5D i sideprofil. Vikingen hopper mellom tre- og steinplattformer inne i en gammel gravhaug. Bakgrunnen har parallakse, lav kontrast og dis. Fakler lyser på plattformene, og gylne runer leder blikket.
+2. **`25d_langhus.jpg`, langhus inne.** Bjelker, benker, skjold på veggene, et bål i midten og runer på søylene. Varmt ild- og fakkellys mot mørkt treverk. Tønner og stolper i forgrunnen gir dybde uten å stenge sikten.
+3. **`25d_gravkammer.jpg`, gravkammer.** Steinplattformer og trebroer, med fakler og ildfat. Varmt fakkellys og runer på plattformene mot et kjølig, disig steinkammer bak.
+4. **`25d_vikingskip.jpg`, vikingskip på fjorden.** Dekket er spilleplanet, med dragehode, seil, tønner og kasser. Tauverk og ripe ligger i forgrunnen. Fjorden og fjellene bak ligger i lag med dis.
+5. **`25d_klipper_gresstak.jpg`, klipper og gresstak ved fjorden.** Gresstak, treavsatser, stiger, taubro og runesteiner. Varmt morgenlys på avsatsene mot blågrå fjord og fjell i dis.

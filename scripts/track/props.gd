@@ -18,8 +18,13 @@ uniform sampler2D atlas : source_color, filter_linear_mipmap_anisotropic, repeat
 uniform float fill = 0.16;
 uniform float rim = 0.45;
 uniform float lift = 1.0;
+//FADE_UNIFORMS
+void vertex() {
+	//FADE_VERTEX
+}
 
 void fragment() {
+	//FADE_FRAGMENT
 	vec3 c = texture(atlas, UV).rgb * COLOR.rgb * 2.0 * lift;
 	ALBEDO = c;
 	ROUGHNESS = 1.0;
@@ -32,6 +37,24 @@ void light() {
 	float lit = smoothstep(-0.1, 0.25, ndl);
 	float edge = pow(1.0 - clamp(dot(NORMAL, VIEW), 0.0, 1.0), 3.0) * smoothstep(-0.5, 0.2, ndl);
 	DIFFUSE_LIGHT += (lit + edge * rim) * ATTENUATION * LIGHT_COLOR / PI;
+}
+"""
+
+## The props' dark outline: the hull, grown and seen from inside. A shader
+## of its own, so it fades with the prop (TrackArt: fading).
+const PROP_OUTLINE_SHADER := """
+shader_type spatial;
+render_mode unshaded, cull_front;
+uniform vec3 colour : source_color;
+uniform float grow = 0.016;
+//FADE_UNIFORMS
+void vertex() {
+	//FADE_VERTEX
+	VERTEX += NORMAL * grow;
+}
+void fragment() {
+	//FADE_FRAGMENT
+	ALBEDO = colour;
 }
 """
 
@@ -97,12 +120,15 @@ static func _load(name: String) -> Mesh:
 static func prop_material() -> ShaderMaterial:
 	if _prop_material == null:
 		var shader := Shader.new()
-		shader.code = PROP_SHADER
+		shader.code = TrackArt.with_fade(PROP_SHADER)
 		_prop_material = ShaderMaterial.new()
 		_prop_material.shader = shader
 		_prop_material.set_shader_parameter("atlas", load("res://textures/props_atlas.png"))
-		var outline: StandardMaterial3D = _outline_material().duplicate()
-		outline.grow_amount = PROP_OUTLINE_WIDTH
+		var outline := ShaderMaterial.new()
+		outline.shader = Shader.new()
+		outline.shader.code = TrackArt.with_fade(PROP_OUTLINE_SHADER)
+		outline.set_shader_parameter("colour", OUTLINE)
+		outline.set_shader_parameter("grow", PROP_OUTLINE_WIDTH)
 		_prop_material.next_pass = outline
 	return _prop_material
 

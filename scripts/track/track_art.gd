@@ -23,6 +23,9 @@ const LOD_AT := 135.0
 ## Nearer than this a trestle is the whole tower, further off one plain frame.
 const TRESTLE_LOD := 85.0
 const FAR_DECK := Color(0.55, 0.46, 0.37)
+## Wood drawn at least this far is drawn without the fading in a chunk close
+## by (Chunk.NEAR_AT plus the longest chunk and the camera's distance).
+const SOLID_RANGE := 130.0
 
 ## Weathered planks: mostly grey-brown, some warmer, a few dark or pale.
 const PLANK_TINTS: Array[Color] = [
@@ -35,15 +38,29 @@ const SHADER := "
 shader_type spatial;
 render_mode diffuse_toon, specular_disabled;
 uniform sampler2D wood : source_color, filter_linear_mipmap_anisotropic, repeat_enable;
+//FADE_UNIFORMS
 // Deck planks only (the copy's custom w is 1): where on the plank, and its
 // half size, in metres. Zero for everything else.
 varying vec4 plank;
+// Fire and embers (UV.y under 0.02 in the models): they light up by
+// themselves, and UV.x says how much the flame flickers sideways there.
+varying float fire;
 void vertex() {
+	//FADE_VERTEX
+	fire = step(UV.y, 0.02);
+	if (fire > 0.5) {
+		float t = TIME * 9.0 + MODEL_MATRIX[3].x * 3.0 + MODEL_MATRIX[3].z * 2.0;
+		VERTEX.x += (sin(t + VERTEX.y * 7.0) + 0.5 * sin(t * 1.7)) * 0.07 * UV.x;
+		VERTEX.z += cos(t * 1.3 + VERTEX.y * 5.0) * 0.06 * UV.x;
+		VERTEX.y += sin(t * 2.1) * 0.06 * UV.x;
+		fire *= 0.85 + 0.15 * sin(t * 1.9);
+	}
 	UV += INSTANCE_CUSTOM.xy;
 	vec2 size = vec2(length(MODEL_MATRIX[0].xyz), length(MODEL_MATRIX[2].xyz)) * INSTANCE_CUSTOM.w;
 	plank = vec4(VERTEX.xz * size, vec2(1.2, 0.33) * size);
 }
 void fragment() {
+	//FADE_FRAGMENT
 	// Colours are stored as sRGB numbers.
 	vec3 c = texture(wood, UV).rgb * pow(COLOR.rgb, vec3(2.2));
 	// Weathered: a little of the colour gone, as in the reference pictures.
@@ -53,8 +70,39 @@ void fragment() {
 	float nail = 1.0 - smoothstep(0.017, 0.027, length(q - vec2(0.14, min(0.12, plank.w * 0.5))));
 	ALBEDO = mix(c, vec3(0.012, 0.01, 0.012), nail * 0.9);
 	ROUGHNESS = 1.0;
+	EMISSION = c * fire * 1.3;
 }
 "
+
+## Trees and plants: cut-out paintings on cards (textures/env/
+## foliage_atlas.png, tools/make_env_textures.py). The light is painted in
+## the pictures, so the cards take the colour of the light and the shadows
+## but not its direction; the outer parts sway a little in the wind.
+const FOLIAGE_SHADER := "
+shader_type spatial;
+render_mode cull_disabled, specular_disabled;
+uniform sampler2D atlas : source_color, filter_linear_mipmap, repeat_disable;
+//FADE_UNIFORMS
+void vertex() {
+	//FADE_VERTEX
+	float r = length(VERTEX.xz);
+	vec3 w = MODEL_MATRIX[3].xyz;
+	VERTEX.y += sin(TIME * 1.1 + w.x * 0.31 + w.z * 0.27 + r * 0.8) * 0.03 * clamp(r - 0.7, 0.0, 4.0);
+}
+void fragment() {
+	//FADE_FRAGMENT
+	vec4 t = texture(atlas, UV);
+	ALBEDO = t.rgb * pow(COLOR.rgb, vec3(2.2));
+	ALPHA = t.a;
+	ALPHA_SCISSOR_THRESHOLD = 0.4;
+	ROUGHNESS = 1.0;
+}
+void light() {
+	DIFFUSE_LIGHT += ATTENUATION * LIGHT_COLOR * 0.5 / PI;
+}
+"
+## The pieces drawn with the foliage material.
+const FOLIAGE := ["pine", "pine_small", "pine_far", "big_pine", "fern", "tuft"]
 
 ## The horizon: beyond the fog, so it is lit softly here and paled towards
 ## the colour of the air by how far off it is (the copy's custom z).
@@ -77,15 +125,158 @@ void fragment() {
 const AIR := Color(0.84, 0.80, 0.82)
 const SUN_FROM := Vector3(0.44, 0.47, -0.76) ## towards the sun (see main.gd)
 
+## ---- Fading in and out ---------------------------------------------------
+##
+## Nothing may pop into the picture: a chunk built at the far end, the track
+## past a fork once a branch is taken, and whatever is only drawn up to some
+## distance. So every shader of the track can dissolve what it draws through
+## a fixed pattern of pixels (no blending, so it costs next to nothing and
+## sorts like solid things):
+##  - over FADE_TIME from the moment a node is shown (or is to go), by the
+##    clock below, which the track moves on every tick (Track._physics_process);
+##  - over the last FADE_BAND metres before the distance a node is drawn to,
+##    measured for each vertex, so single trees and planks come and go and not
+##    a chunk's worth at once. Two versions of one thing (planks and the plain
+##    far deck) use opposite pixels, so one turns into the other.
+## The node carries it all in one shader value, `fade_set` (see set_fade and
+## set_range). Shaders take the code below in place of their //FADE_ lines
+## (with_fade); for wood and ground there is also a version without it, for
+## chunks close by, where the picture is filled (Chunk.set_near).
+const FADE_TIME := 0.45
+const FADE_BAND := 14.0
+const NEVER := -100.0 ## a start long ago: fully there
+const FADE_UNIFORMS := "
+global uniform float fade_clock;
+// x: fade_clock when it began to appear (y = 0) or to go (y = 1);
+// z, w: drawn from and to these distances from the camera (0: no limit).
+instance uniform vec4 fade_set : instance_index(0) = vec4(-100.0, 0.0, 0.0, 0.0);
+varying vec2 fade;
+"
+const FADE_VERTEX := "{
+		float fade_t = clamp((fade_clock - fade_set.x) / 0.45, 0.0, 1.0);
+		float fade_v = fade_set.y > 0.5 ? 1.0 - fade_t : fade_t;
+		float fade_d = distance((MODEL_MATRIX * vec4(VERTEX, 1.0)).xyz, CAMERA_POSITION_WORLD);
+		if (fade_set.w > 0.0) {
+			fade_v *= 1.0 - smoothstep(fade_set.w - 14.0, fade_set.w, fade_d);
+		}
+		if (fade_set.z > 0.0) {
+			fade_v *= smoothstep(fade_set.z - 14.0, fade_set.z, fade_d);
+		}
+		// Going, or the far version of something: the other half of the pixels.
+		fade = vec2(fade_v, (fade_set.y > 0.5) != (fade_set.z > 0.0) ? 1.0 : 0.0);
+	}"
+const FADE_FRAGMENT := "if (fade.x < 0.999) {
+		float fade_n = fract(52.9829189 * fract(dot(floor(FRAGCOORD.xy), vec2(0.06711056, 0.00583715))));
+		if ((fade.y > 0.5 ? 1.0 - fade_n : fade_n) >= fade.x) {
+			discard;
+		}
+	}"
+
+## Seconds, moved on by the track every tick: the shaders' `fade_clock`
+## (a global shader value, declared in project.godot under [shader_globals]).
+static var clock := 0.0
+
+
+## Shader code with the fading put in (or left out: `on` false).
+static func with_fade(code: String, on := true) -> String:
+	return code.replace("//FADE_UNIFORMS", FADE_UNIFORMS if on else "") \
+			.replace("//FADE_VERTEX", FADE_VERTEX if on else "").replace("//FADE_FRAGMENT", FADE_FRAGMENT if on else "")
+
+
+static func tick_clock(delta: float) -> void:
+	clock += delta
+	RenderingServer.global_shader_parameter_set(&"fade_clock", clock)
+
+
+## `node` appears from `started` on (by the clock), or goes.
+static func set_fade(node: GeometryInstance3D, started: float, going := false) -> void:
+	var now: Variant = node.get_instance_shader_parameter(&"fade_set")
+	var v: Vector4 = now if now != null else Vector4(NEVER, 0.0, 0.0, 0.0)
+	node.set_instance_shader_parameter(&"fade_set", Vector4(started, 1.0 if going else 0.0, v.z, v.w))
+
+
+## The same for everything drawn under `root`.
+static func fade_tree(root: Node, started: float, going := false) -> void:
+	if root is GeometryInstance3D:
+		set_fade(root, started, going)
+	for child in root.get_children():
+		fade_tree(child, started, going)
+
+
+## `node` is drawn between these distances (0: no limit): its pieces fade
+## out one by one towards them. The node itself is drawn `reach` further
+## (its own size, since the engine measures to its middle).
+static func set_range(node: GeometryInstance3D, begin: float, end: float, reach := 60.0) -> void:
+	var now: Variant = node.get_instance_shader_parameter(&"fade_set")
+	var v: Vector4 = now if now != null else Vector4(NEVER, 0.0, 0.0, 0.0)
+	node.set_instance_shader_parameter(&"fade_set", Vector4(v.x, v.y, begin, end))
+	node.visibility_range_begin = maxf(begin - FADE_BAND - reach, 0.0)
+	node.visibility_range_end = end + reach if end > 0.0 else 0.0
+
+
+## Marks a node as one that is drawn without the fading while its chunk is
+## close by: `near` is its material then, `far` otherwise (null: its mesh's).
+static func set_solid(node: GeometryInstance3D, near: Material, far: Material = null) -> void:
+	node.set_meta(&"solid", [far, near])
+
+
+## One of everything the track is drawn with, for the game to show for a
+## moment at the start (main.gd, _warm_up_shaders): wood as many copies and
+## as one mesh, fading and solid, foliage, the land in both versions, the
+## shafts of light and the animals.
+static func warm_up() -> Node3D:
+	var root := Node3D.new()
+	for name: String in ["plank", "pine", "rail_post"]:
+		var batch := Batch.new(name)
+		batch.add(Transform3D.IDENTITY)
+		var node := batch.node()
+		root.add_child(node)
+		if name == "plank":
+			var solid := batch.node()
+			solid.material_override = material(false, true)
+			root.add_child(solid)
+	root.add_child(far_deck(far_begin()))
+	var spec := GroundArt.Spec.new()
+	spec.frame = func(o: float) -> Transform3D: return Transform3D(Basis.IDENTITY, Vector3(0.0, 0.0, -o))
+	spec.to = 5.0
+	spec.data = Envs.DATA.forest
+	var land := GroundArt.terrain(spec)
+	root.add_child(land)
+	var solid_land: MeshInstance3D = land.duplicate()
+	solid_land.material_override = GroundArt.material(true)
+	root.add_child(solid_land)
+	root.add_child(GroundArt.shafts(spec, Color.WHITE))
+	return root
+
+
 static var _meshes := {}
 static var _materials := {}
+static var _foliage: ShaderMaterial
+
+
+static func foliage_material() -> ShaderMaterial:
+	if _foliage == null:
+		var shader := Shader.new()
+		shader.code = with_fade(FOLIAGE_SHADER)
+		_foliage = ShaderMaterial.new()
+		_foliage.shader = shader
+		_foliage.set_shader_parameter("atlas", load("res://textures/env/foliage_atlas.png"))
+	return _foliage
 
 
 ## The shared material; `far` pieces (the horizon) are not touched by fog.
-static func material(far := false) -> ShaderMaterial:
+## `solid`: the version that cannot fade (see set_solid).
+static func material(far := false, solid := false) -> ShaderMaterial:
+	if solid:
+		if not _materials.has("solid"):
+			var m: ShaderMaterial = material().duplicate()
+			m.shader = Shader.new()
+			m.shader.code = with_fade(SHADER, false)
+			_materials["solid"] = m
+		return _materials["solid"]
 	if not _materials.has(far):
 		var shader := Shader.new()
-		shader.code = FAR_SHADER if far else SHADER
+		shader.code = FAR_SHADER if far else with_fade(SHADER)
 		var m := ShaderMaterial.new()
 		m.shader = shader
 		if far:
@@ -106,7 +297,7 @@ static func mesh(name: String, far := false) -> Mesh:
 		var source := found.mesh
 		var copy := ArrayMesh.new()
 		copy.add_surface_from_arrays(Mesh.PRIMITIVE_TRIANGLES, source.surface_get_arrays(0))
-		copy.surface_set_material(0, material(far))
+		copy.surface_set_material(0, foliage_material() if FOLIAGE.has(name) else material(far))
 		scene.free()
 		_meshes[key] = copy
 	return _meshes[key]
@@ -127,8 +318,11 @@ class Batch:
 	var name: String
 	var far := false
 	var range_end := 0.0 ## not drawn from further off than this (0: always)
+	var range_begin := 0.0 ## nor from nearer than this
 	var _data := PackedFloat32Array()
 	var count := 0
+	var _low := Vector3.INF
+	var _high := -Vector3.INF
 
 	func _init(piece_name: String, is_far := false) -> void:
 		name = piece_name
@@ -140,6 +334,8 @@ class Batch:
 		_data.append_array([b.x.x, b.y.x, b.z.x, o.x, b.x.y, b.y.y, b.z.y, o.y, b.x.z, b.y.z, b.z.z, o.z,
 			colour.r, colour.g, colour.b, 1.0, uv.x, uv.y, haze, flag])
 		count += 1
+		_low = _low.min(o)
+		_high = _high.max(o)
 
 	## Null when there are no copies.
 	func node() -> MultiMeshInstance3D:
@@ -158,7 +354,12 @@ class Batch:
 		# a second drawing of the whole track for shadows nobody sees.
 		if not CASTERS.has(name):
 			result.cast_shadow = GeometryInstance3D.SHADOW_CASTING_SETTING_OFF
-		result.visibility_range_end = range_end
+		if range_end > 0.0 or range_begin > 0.0:
+			TrackArt.set_range(result, range_begin, range_end, (_high - _low).length() * 0.5 + 6.0)
+		# Wood that is always there, or goes only far off, need not fade close by.
+		if not far and not TrackArt.FOLIAGE.has(name) and range_begin == 0.0 \
+				and (range_end == 0.0 or range_end >= TrackArt.SOLID_RANGE):
+			TrackArt.set_solid(result, TrackArt.material(false, true))
 		return result
 
 
@@ -189,7 +390,8 @@ static func far_deck(st: SurfaceTool) -> MeshInstance3D:
 	node.mesh = st.commit()
 	node.material_override = material()
 	node.cast_shadow = GeometryInstance3D.SHADOW_CASTING_SETTING_OFF
-	node.visibility_range_begin = LOD_AT
+	# It takes over from the planks pixel by pixel (see the fading above).
+	set_range(node, LOD_AT, 0.0, node.mesh.get_aabb().size.length() * 0.5)
 	return node
 
 
