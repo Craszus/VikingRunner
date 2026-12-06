@@ -422,8 +422,18 @@ func _place_player() -> void:
 	var turn := 0.0 if climbing else -PI / 2.0 * facing
 	player.transform = global_transform * Transform3D(Basis(Vector3.UP, turn), Vector3(pos.x, pos.y, 0.0))
 	player.visible = _hurt <= 0.0 or fmod(_hurt, 0.2) > 0.08
-	player.anim_state = "jump" if not on_floor and not climbing else ("run" if absf(vel.x) > 0.5 else "idle")
-	_axe.visible = _attack > 0.0
+	var pace := "run" if absf(vel.x) > 0.5 * tuning.pf_run_speed else "walk"
+	var state := "jump" if not on_floor and not climbing else (pace if absf(vel.x) > 0.5 else "idle")
+	if _stun > 0.0 and _hurt > 0.0:
+		state = "hurt"
+	elif _attack > 0.0:
+		state = "attack"
+	elif climbing:
+		state = "climb"
+	player.anim_speed = 0.0 if state == "climb" and absf(vel.y) < 0.1 else 1.0
+	player.anim_state = state
+	# The model swings its own axe, if it can.
+	_axe.visible = _attack > 0.0 and not player.has_anim("attack")
 	if _attack > 0.0:
 		var u := 1.0 - _attack / tuning.pf_attack_time
 		_axe.position = Vector3(pos.x + facing * 0.55, pos.y + 1.1, 0.3)

@@ -2,19 +2,19 @@
 
 importer="texture"
 type="CompressedTexture2D"
-uid="uid://bnmvtdbrf54rr"
-path="res://.godot/imported/viking_Image_1.png-773387483244455aca77e96355370f50.ctex"
+uid="uid://dqmdo7lqny5yo"
+path="res://.godot/imported/viking_viking_atlas.png-c85e7f010b40e2e602ad4950218b1a88.ctex"
 metadata={
 "vram_texture": false
 }
 generator_parameters={
-"md5": "58de4138c1686a86bab4b77ca374b4a2"
+"md5": "73aea7cf43ff4ef15c9382d7303444e0"
 }
 
 [deps]
 
-source_file="res://models/characters/viking_Image_1.png"
-dest_files=["res://.godot/imported/viking_Image_1.png-773387483244455aca77e96355370f50.ctex"]
+source_file="res://models/characters/viking_viking_atlas.png"
+dest_files=["res://.godot/imported/viking_viking_atlas.png-c85e7f010b40e2e602ad4950218b1a88.ctex"]
 
 [params]
 

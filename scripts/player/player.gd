@@ -31,6 +31,8 @@ var _head: MeshInstance3D
 var _model: Node3D ## the viking (models/characters/viking.glb), if there is one
 var _anim: AnimationPlayer
 ## Set by the 2D section ("run", "idle", "jump"); empty: the runner picks.
+var _jump_shown := -1.0 ## jump_time when the model was last posed
+var anim_speed := 1.0 ## 0 holds the pose (hanging still on a ladder)
 var anim_state := "":
 	set(value):
 		anim_state = value
@@ -58,12 +60,20 @@ func setup(game_tuning: GameTuning) -> void:
 	_update_visual()
 
 
-func _play(state: String) -> void:
+func _play(state: String, restart := false) -> void:
 	if _anim == null or not _anim.has_animation(state):
 		return
-	if _anim.current_animation != state:
-		_anim.play(state, 0.12)
-	_anim.speed_scale = 1.6 if state == "run" else 1.0
+	if _anim.assigned_animation != state or restart:
+		# Quick into a blow or a hit, softer between the rest.
+		_anim.play(state, 0.05 if state in ["attack", "hurt"] else 0.12)
+		if restart:
+			_anim.seek(0.0, true)
+	_anim.speed_scale = anim_speed if state == "climb" else 1.0
+
+
+## True if the model can play `state` (the 2D section then leaves it to the model).
+func has_anim(state: String) -> bool:
+	return _anim != null and _anim.has_animation(state)
 
 
 func is_changing_lane() -> bool:
@@ -248,4 +258,7 @@ func _update_visual() -> void:
 		var state := anim_state
 		if state == "":
 			state = "jump" if jump_time >= 0.0 else ("slide" if slide_left > 0.0 else "run")
-		_play(state)
+		# A new jump straight after landing starts the leap again.
+		var again := state == "jump" and jump_time >= 0.0 and jump_time < _jump_shown
+		_jump_shown = jump_time
+		_play(state, again)
