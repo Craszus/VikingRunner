@@ -22,6 +22,7 @@ var game: Node
 var run: RunState
 var track: Track
 var _stats := Label.new()
+var _camera_section: Control
 
 
 ## Applies kept choices to a new game, before its track is built.
@@ -118,7 +119,12 @@ func _camera_controls(box: Control) -> void:
 	var tuning: GameTuning = game.tuning
 	var toggle := _button(box, "Kamera stående ▸")
 	var section := VBoxContainer.new()
+	_camera_section = section
 	section.visible = saved.get("camera_open", false)
+	var paused := Label.new()
+	paused.text = "Spillet står stille mens dette er åpent."
+	paused.autowrap_mode = TextServer.AUTOWRAP_WORD
+	section.add_child(paused)
 	box.add_child(section)
 	toggle.text = "Kamera stående ▾" if section.visible else "Kamera stående ▸"
 	toggle.pressed.connect(func() -> void:
@@ -189,6 +195,7 @@ func _choice(box: Control, none: String, items: Array, current: String, pick: Ca
 
 
 func _process(_delta: float) -> void:
+	game.camera_preview = visible and _camera_section != null and _camera_section.visible
 	if not visible:
 		return
 	var time: float = run.time

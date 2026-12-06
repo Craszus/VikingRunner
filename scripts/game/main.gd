@@ -23,7 +23,11 @@ var _camera_frame := Transform3D.IDENTITY
 var _troll_distance := 12.0
 var _troll_lateral := 0.0
 var _camera_side := 0.0 ## sideways camera offset, eased
+var _upright := -1.0 ## 0 landscape camera, 1 upright camera, between while turning
+var camera_preview := false ## set by the debug panel: the run waits while the camera is tuned
 var _troll_swing := 0.0 ## sideways speed of the troll, m/s
+const LANDSCAPE_FOV := 65.0 ## vertical degrees
+const TURN_TIME := 0.8 ## s for the camera to move over when the screen is turned
 const TROLL_STIFFNESS := 40.0 ## about 1 Hz, so it lags a lane change by ~0.3 s
 const TROLL_DAMPING := 8.0 ## a little under critical: one small overshoot
 var _camera_lift := 0.0 ## smoothed height of the surface under the player
@@ -99,7 +103,9 @@ func _physics_process(delta: float) -> void:
 
 ## One fixed tick of the game.
 func step(delta: float) -> void:
-	if run.over:
+	# Stopped, but the camera still follows its settings (and the screen turning).
+	if run.over or camera_preview:
+		_place(delta)
 		hud.refresh(run)
 		return
 	if _room_time >= 0.0:
@@ -239,10 +245,10 @@ func _place(delta: float) -> void:
 	_camera_frame.basis = _camera_frame.basis.slerp(frame.basis, weight).orthonormalized()
 	# Position stays locked to the player; only rotation and lane offset lag.
 	_camera_frame.origin = frame.origin
-	var portrait := _fit_camera()
+	var t := _fit_camera(delta)
 	# Lane changes are followed only partly; on a lane that runs further out
 	# (side lane, village road) the camera centres on it, or it leaves the picture.
-	var follow := tuning.portrait_side if portrait else 0.6
+	var follow := lerpf(0.6, tuning.portrait_side, t)
 	if player.drift_lane != 0 and player.lane == player.drift_lane:
 		follow = lerpf(follow, 1.0, clampf(player.drift / 3.0, 0.0, 1.0))
 	var target_side := player.lateral * follow
@@ -253,12 +259,13 @@ func _place(delta: float) -> void:
 	_camera_lift = lerpf(_camera_lift, player.floor_y, weight)
 	var rise_back := track.frame_at(run.distance - tuning.camera_back).origin.y - frame.origin.y
 	var rise_ahead := track.frame_at(run.distance + tuning.camera_look_ahead).origin.y - frame.origin.y
-	var up := tuning.portrait_up if portrait else tuning.camera_up
-	var back := tuning.portrait_back if portrait else tuning.camera_back
+	var up := lerpf(tuning.camera_up, tuning.portrait_up, t)
+	var back := lerpf(tuning.camera_back, tuning.portrait_back, t)
+	var aim := lerpf(tuning.camera_look_ahead, tuning.portrait_look_ahead, t)
 	camera.position = _camera_frame * Vector3(
 		side, up + _camera_lift + maxf(rise_back, 0.0), back)
 	camera.look_at(_camera_frame * Vector3(
-		side, 0.8 + _camera_lift + rise_ahead * 0.5, -(tuning.portrait_look_ahead if portrait else tuning.camera_look_ahead)))
+		side, 0.8 + _camera_lift + rise_ahead * 0.5, -aim))
 
 	var target := 2.8 if run.troll_left > 0.0 or run.over else 12.0
 	_troll_distance = move_toward(_troll_distance, target, delta * 14.0)
@@ -286,28 +293,33 @@ func _swing_troll(delta: float) -> void:
 		_troll_lateral += _troll_swing * dt
 
 
-## Held upright the screen is narrow: keep the width of the road in view
-## instead of the height, from a little higher and further back.
-## Returns true in portrait.
-func _fit_camera() -> bool:
+## One camera for both ways of holding the phone. Landscape keeps a set
+## height of view; upright keeps the width of the road in view, with the
+## picture shifted down. Turning the screen moves it smoothly from one to the
+## other. Returns how upright it is now, 0 to 1 (eased).
+func _fit_camera(delta: float) -> float:
 	var size := get_viewport().get_visible_rect().size
 	var portrait := size.y > size.x
-	camera.keep_aspect = Camera3D.KEEP_WIDTH if portrait else Camera3D.KEEP_HEIGHT
-	if portrait:
-		# Off-centre view: the picture is shifted down, so the road ahead
-		# fills the tall screen instead of the sky.
-		var half_width := camera.near * tan(deg_to_rad(tuning.portrait_fov * 0.5))
-		camera.projection = Camera3D.PROJECTION_FRUSTUM
-		camera.size = half_width * 2.0
-		camera.frustum_offset = Vector2(0.0, -tuning.portrait_shift * half_width * size.y / size.x)
+	var target := 1.0 if portrait else 0.0
+	if delta == 0.0 or _upright < 0.0:
+		_upright = target
 	else:
-		camera.projection = Camera3D.PROJECTION_PERSPECTIVE
-		camera.fov = 65.0
+		_upright = move_toward(_upright, target, delta / TURN_TIME)
+	var t := smoothstep(0.0, 1.0, _upright)
+	var aspect := size.x / size.y
+	# Both views as half widths at the near plane, for this screen shape.
+	var wide := camera.near * tan(deg_to_rad(LANDSCAPE_FOV * 0.5)) * aspect
+	var tall := camera.near * tan(deg_to_rad(tuning.portrait_fov * 0.5))
+	var half_width := lerpf(wide, tall, t)
+	camera.projection = Camera3D.PROJECTION_FRUSTUM
+	camera.keep_aspect = Camera3D.KEEP_WIDTH
+	camera.size = half_width * 2.0
+	camera.frustum_offset = Vector2(0.0, -tuning.portrait_shift * t * half_width / aspect)
 	# The HUD is laid out for a 1280 x 720 screen turned the same way.
 	var base := Vector2i(720, 1280) if portrait else Vector2i(1280, 720)
 	if get_window().content_scale_size != base:
 		get_window().content_scale_size = base
-	return portrait
+	return t
 
 
 func _build_environment() -> void:
