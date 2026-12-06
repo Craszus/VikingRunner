@@ -67,6 +67,7 @@ var high_lane := 0 ## split: the lane with the high route
 var gap_drift := 2.0 ## gap: extra sideways distance of the lane that splits off
 var gap_height := 0.0 ## gap: and its height above the road
 var gap_in_from := 50.0 ## gap: where it starts to swing back in
+var gap_out_to := GAP_OUT_TO ## gap: where it is fully out (later on the village road)
 var holes: Array[Vector2] = [] ## gap: from/to offsets of the holes
 var _lane_width := 2.5
 var _content := Node3D.new()
@@ -146,7 +147,7 @@ func drift(offset: float) -> float:
 
 ## 0 where the lane runs with the road, 1 where it is fully out on its own.
 func _gap_blend(offset: float) -> float:
-	return smoothstep(GAP_OUT_FROM, GAP_OUT_TO, offset) - smoothstep(gap_in_from, gap_in_from + GAP_BLEND, offset)
+	return smoothstep(GAP_OUT_FROM, gap_out_to, offset) - smoothstep(gap_in_from, gap_in_from + GAP_BLEND, offset)
 
 
 ## The lane that split off has open air on both sides here.
@@ -165,7 +166,10 @@ func in_hole(offset: float, lane: int) -> bool:
 
 ## Gap: shapes the lane that splits off and builds it, with its holes, posts
 ## under it when it is raised, and dark edges that make the holes easy to read.
-func set_gap(drift_amount: float, height: float, in_from: float, hole_list: Array[Vector2]) -> void:
+func set_gap(drift_amount: float, height: float, in_from: float, hole_list: Array[Vector2],
+		road_end := -1.0, out_to := GAP_OUT_TO) -> void:
+	var end := road_end if road_end > 0.0 else length
+	gap_out_to = out_to
 	gap_drift = drift_amount
 	gap_height = height
 	gap_in_from = in_from
@@ -180,9 +184,9 @@ func set_gap(drift_amount: float, height: float, in_from: float, hole_list: Arra
 		for edge: float in [hole.x - 0.3, hole.y]:
 			_add_strip(outer, width, 0.012, Shapes.HOLE_EDGE, edge, edge + 0.3, lift, _content)
 		start = hole.y
-	_add_strip(outer, width, 0.0, Shapes.GROUND, start, length, lift, _content, 2.0)
+	_add_strip(outer, width, 0.0, Shapes.GROUND, start, end, lift, _content, 2.0)
 	var post_at := GAP_OUT_FROM
-	while post_at < length:
+	while post_at < end:
 		var h := floor_height(post_at, out)
 		if h > 0.4 and not in_hole(post_at, out):
 			var post := Shapes.sized_box(Vector3(0.35, h, 0.35), Shapes.HOLE_EDGE.lightened(0.25),
@@ -334,12 +338,51 @@ func roll(o: Dictionary, distance: float) -> void:
 
 ## Placeholder 2D gate in one lane: {s, lane, x, node, used}.
 func add_gate(offset: float, lane: int, lane_width: float) -> void:
-	var x := lane_x(lane, lane_width)
+	var x := lane_x_at(lane, lane_width, offset)
 	var node := ObstacleTypes.build("gate")
 	node.transform = local_frame(offset).translated_local(Vector3(x, 0.0, 0.0))
 	node.visible = false
 	_attach(node)
 	gate = {"s": start_s + offset, "lane": lane, "x": x, "node": node, "used": false}
+
+
+## Houses around the end of the village road, a sign where it turns off,
+## and the name over the gate.
+func add_village(gate_at: float, lane_width: float) -> void:
+	var side := gap_side()
+	var road_x := side * (lane_width + gap_drift)
+	for i in 6:
+		var at := gate_at + 4.0 + i * 5.0
+		for z_side: float in [-1.0, 1.0]:
+			var x := road_x + z_side * 5.5 + side * (2.0 if i > 2 else 0.0)
+			if absf(x) < lane_width * 2.5:
+				continue # never on the main road
+			var height := 3.0 + fmod(at * 1.7 + z_side, 2.5)
+			var frame := local_frame(at)
+			_attach(Shapes.sized_box(Vector3(4.0, height, 4.0), Shapes.HOUSE,
+					frame.translated_local(Vector3(x, height * 0.5, 0.0))))
+			_attach(Shapes.sized_box(Vector3(4.6, 0.5, 4.6), Shapes.ROOF,
+					frame.translated_local(Vector3(x, height + 0.25, 0.0))))
+	var sign_x := side * (lane_width * 1.5 + 1.7)
+	var sign_frame := local_frame(1.0)
+	_attach(Shapes.sized_box(Vector3(0.15, 2.4, 0.15), Shapes.ROOF,
+			sign_frame.translated_local(Vector3(sign_x, 1.2, 0.0))))
+	_attach(Shapes.sized_box(Vector3(2.6, 0.8, 0.1), Shapes.HOUSE.lightened(0.3),
+			sign_frame.translated_local(Vector3(sign_x, 2.5, 0.0))))
+	_attach(_label("LANDSBY " + ("←" if side < 0 else "→"),
+			sign_frame.translated_local(Vector3(sign_x, 2.5, 0.06))))
+	_attach(_label("LANDSBY", local_frame(gate_at).translated_local(
+			Vector3(lane_x_at(side, lane_width, gate_at), 4.2, 0.0))))
+
+
+func _label(text: String, at: Transform3D) -> Label3D:
+	var label := Label3D.new()
+	label.text = text
+	label.font_size = 64
+	label.pixel_size = 0.009
+	label.outline_size = 12
+	label.transform = at
+	return label
 
 
 func remove_obstacles(matching: Callable) -> void:

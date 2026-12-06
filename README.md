@@ -14,7 +14,9 @@ Vogn (løp opp rampen og over taket, eller bytt fil) og rullende tønne (ruller 
 
 Hindrene kommer fra håndlagde mønstre i `config/chunk_layouts/*.tres` (3–6 per banetype, vanskelighet 1–5, se forklaringen øverst i `scripts/track/chunk_layout.gd`). DifficultyDirector velger mønster etter tid: 0–30 s lett, deretter lese (≤2) → press (opp til maks) → pause (mynter og enkle hopp-/skli-hindre); maks øker med 1 hvert minutt opp til 5.
 
-2D-port (cyan): første etter ca. 3 min, så hvert 3.–5. min, i én fil, synlig 3 s før. Gjennom = svart skjerm «2D-ROM – 20–40 s» i 2 s, så videre i 60 % fart opp til full over 3 s. Annen fil = hopp over.
+2D-port (cyan) til landsbyen: første etter ca. 3 min, så hvert 3.–5. min. En ytterfil svinger av som en egen vei (skilt «LANDSBY» der den tar av, mynter langs den, hus rundt porten). Vil du dit, må du være i den filen før veiene skilles; ellers fortsetter du på hovedveien. Gjennom porten = svart skjerm «2D-ROM – 20–40 s» i 2 s, så videre i midtfilen i 60 % fart opp til full over 3 s. (Fase 2: «2D» betyr at kameraet går over til sidevisning; modellene er fortsatt 3D, plassert så de leses som 2D.)
+
+Spillet kan holdes både liggende og stående. Stående viser kameraet hele veibredden, litt høyere og nærmere, med bildet forskjøvet ned så veien foran fyller skjermen.
 
 Debugpanel (F1 / tre fingre): FPS, draw calls, udødelig, lås fart, tving banetype/hinder/vanskelighet, «Port nå», frø-felt (samme frø = samme bane). Valgene beholdes ved restart.
 

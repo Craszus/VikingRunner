@@ -456,7 +456,8 @@ func _test_director() -> void:
 		"breathers come, max difficulty reaches and stays at 5")
 
 
-## Through a gate: dark room, then on at 60% speed. Beside it: nothing happens.
+## The gate stands on its own road off an outer lane. Taking that road: dark
+## room, then on in the middle lane at 60% speed. Staying on: nothing happens.
 func _test_gate(enter: bool) -> void:
 	var game: Node = _new_game("straight")
 	game.run.invincible = true
@@ -464,31 +465,44 @@ func _test_gate(enter: bool) -> void:
 		game.step(DT)
 	_check(game.track.spawn_gate_now(game.run.distance, game.run.speed()), "debug spawns a gate")
 	var gate: Dictionary = {}
-	for chunk: Chunk in game.track.chunks:
-		if not chunk.gate.is_empty():
-			gate = chunk.gate
-	var lane: int = gate.lane if enter else (1 if gate.lane < 1 else 0)
-	var hidden_early: bool = not gate.node.visible
+	var road: Chunk = null
+	for i in 60 * 90:
+		for chunk: Chunk in game.track.chunks:
+			if not chunk.gate.is_empty() and not chunk.gate.used:
+				gate = chunk.gate
+				road = chunk
+		if road != null:
+			break
+		game.step(DT)
+	if road == null:
+		_check(false, "a gate road comes after the debug button")
+		game.free()
+		return
+	_check(road.gap_side() == gate.lane and gate.lane != 0 and absf(gate.x) > 10.0,
+		"the gate stands on its own road off an outer lane (x %.1f)" % gate.x)
+	var lane: int = gate.lane if enter else -gate.lane
 	var cleared := true
 	for chunk: Chunk in game.track.chunks:
 		for o in chunk.obstacles:
-			if absf(o.s - gate.s) < game.tuning.gate_clear * game.run.speed() - 0.1:
+			var on_road: bool = chunk == road and o.lane == gate.lane
+			if on_road or (o.s > gate.s - 2.0 and o.s < gate.s + game.tuning.gate_clear * game.run.speed() - 0.1):
 				cleared = false
-	_check(cleared, "no obstacles within 2 s of a gate")
-	var shown_at := -1.0
+	_check(cleared, "no obstacles on the gate road, or where you come back")
 	var was_dark := false
+	var visible_all_along := true
 	while not gate.used or game.in_room():
-		if game.player.lane != lane and not game.player.is_changing_lane():
+		if not game.in_room() and game.player.lane != lane and not game.player.is_changing_lane():
 			game.player.try_action("left" if lane < game.player.lane else "right")
 		game.step(DT)
-		if shown_at < 0.0 and gate.node.visible:
-			shown_at = (gate.s - game.run.distance) / game.run.speed()
+		visible_all_along = visible_all_along and (gate.used or gate.node.visible)
 		was_dark = was_dark or game.in_room()
-	_check(hidden_early and absf(shown_at - 3.0) < 0.1, "gate shows up 3 s ahead (%.2f)" % shown_at)
+	_check(visible_all_along, "the gate is in sight all along its road")
 	if enter:
 		var slow: float = game.run.speed() / game.run.base_speed()
 		_check(was_dark and game.run.gates_entered == 1 and absf(slow - 0.6) < 0.05,
 			"through the gate: 2D room, then %.0f%% speed" % (slow * 100.0))
+		_check(game.player.lane == 0 and absf(game.player.lateral) < 0.01,
+			"back from the room in the middle lane (lane %d)" % game.player.lane)
 		for i in int(60 * 3.1):
 			game.step(DT)
 		_check(is_equal_approx(game.run.speed(), game.run.base_speed()), "back to full speed after 3 s")

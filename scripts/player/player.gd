@@ -51,7 +51,6 @@ func body_height() -> float:
 
 
 ## Returns false if the action cannot happen yet, so it stays buffered.
-## Returns false if the action cannot happen yet, so it stays buffered.
 func try_action(action: String) -> bool:
 	match action:
 		"left", "right":
@@ -92,6 +91,15 @@ func set_layout(new_layout: String) -> void:
 	elif layout == "narrow" and lane == 0:
 		target = previous_lane if previous_lane != 0 else -1
 	_move_to_lane(target, 0.35)
+
+
+## Straight into a lane, with no lane change (back from the 2D room).
+func place_in_lane(target: int) -> void:
+	lane = target
+	previous_lane = target
+	_lane_t = 1.0
+	lateral = lane_x(target)
+	_update_visual()
 
 
 ## Back to the lane you came from, staggering.

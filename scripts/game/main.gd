@@ -23,6 +23,10 @@ var _camera_frame := Transform3D.IDENTITY
 var _troll_distance := 12.0
 var _troll_lateral := 0.0
 var _troll_swing := 0.0 ## sideways speed of the troll, m/s
+const PORTRAIT_FOV := 75.0 ## horizontal, when held upright
+const PORTRAIT_UP := 3.0 ## m higher camera when held upright
+const PORTRAIT_BACK := -1.5 ## m: closer, so the camera looks down on the road
+const PORTRAIT_SHIFT := 0.3 ## share of half the screen height the view is shifted down
 const TROLL_STIFFNESS := 40.0 ## about 1 Hz, so it lags a lane change by ~0.3 s
 const TROLL_DAMPING := 8.0 ## a little under critical: one small overshoot
 var _camera_lift := 0.0 ## smoothed height of the surface under the player
@@ -80,6 +84,10 @@ func _warm_up_shaders() -> void:
 		warm.add_child(two)
 		warm.add_child(Shapes.box(Vector3.ONE, color))
 	warm.add_child(Shapes.cylinder(0.3, 0.08, Shapes.COIN))
+	var label := Label3D.new()
+	label.text = "LANDSBY"
+	label.outline_size = 12
+	warm.add_child(label)
 	get_tree().create_timer(0.3).timeout.connect(warm.queue_free)
 
 
@@ -200,6 +208,12 @@ func _step_room(delta: float) -> void:
 	elif _room_time > fade + hold:
 		darkness = 1.0 - (_room_time - fade - hold) / fade
 	hud.show_room(clampf(darkness, 0.0, 1.0))
+	# While the screen is black, back from the village road onto the main road.
+	if _room_time >= fade and _room_time - delta < fade:
+		player.drift_lane = 0
+		player.place_in_lane(0)
+		_place(0.0)
+		reset_physics_interpolation()
 	if _room_time >= fade * 2.0 + hold:
 		_room_time = -1.0
 		hud.show_room(0.0)
@@ -227,14 +241,17 @@ func _place(delta: float) -> void:
 	_camera_frame.basis = _camera_frame.basis.slerp(frame.basis, weight).orthonormalized()
 	# Position stays locked to the player; only rotation and lane offset lag.
 	_camera_frame.origin = frame.origin
-	var side := player.lateral * 0.6
+	var portrait := _fit_camera()
+	var side := player.lateral * (0.35 if portrait else 0.6)
 	# Rise with the high route (not with jumps), and aim at the road ahead so
 	# ramps do not hide it or push the player out of the picture.
 	_camera_lift = lerpf(_camera_lift, player.floor_y, weight)
 	var rise_back := track.frame_at(run.distance - tuning.camera_back).origin.y - frame.origin.y
 	var rise_ahead := track.frame_at(run.distance + tuning.camera_look_ahead).origin.y - frame.origin.y
+	var up := tuning.camera_up + (PORTRAIT_UP if portrait else 0.0)
+	var back := tuning.camera_back + (PORTRAIT_BACK if portrait else 0.0)
 	camera.position = _camera_frame * Vector3(
-		side, tuning.camera_up + _camera_lift + maxf(rise_back, 0.0), tuning.camera_back)
+		side, up + _camera_lift + maxf(rise_back, 0.0), back)
 	camera.look_at(_camera_frame * Vector3(
 		side, 0.8 + _camera_lift + rise_ahead * 0.5, -tuning.camera_look_ahead))
 
@@ -262,6 +279,30 @@ func _swing_troll(delta: float) -> void:
 		var pull := (player.lateral - _troll_lateral) * TROLL_STIFFNESS - _troll_swing * TROLL_DAMPING
 		_troll_swing += pull * dt
 		_troll_lateral += _troll_swing * dt
+
+
+## Held upright the screen is narrow: keep the width of the road in view
+## instead of the height, from a little higher and further back.
+## Returns true in portrait.
+func _fit_camera() -> bool:
+	var size := get_viewport().get_visible_rect().size
+	var portrait := size.y > size.x
+	camera.keep_aspect = Camera3D.KEEP_WIDTH if portrait else Camera3D.KEEP_HEIGHT
+	if portrait:
+		# Off-centre view: the picture is shifted down, so the road ahead
+		# fills the tall screen instead of the sky.
+		var half_width := camera.near * tan(deg_to_rad(PORTRAIT_FOV * 0.5))
+		camera.projection = Camera3D.PROJECTION_FRUSTUM
+		camera.size = half_width * 2.0
+		camera.frustum_offset = Vector2(0.0, -PORTRAIT_SHIFT * half_width * size.y / size.x)
+	else:
+		camera.projection = Camera3D.PROJECTION_PERSPECTIVE
+		camera.fov = 65.0
+	# The HUD is laid out for a 1280 x 720 screen turned the same way.
+	var base := Vector2i(720, 1280) if portrait else Vector2i(1280, 720)
+	if get_window().content_scale_size != base:
+		get_window().content_scale_size = base
+	return portrait
 
 
 func _build_environment() -> void:

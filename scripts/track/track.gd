@@ -10,6 +10,10 @@ const SPECIAL := ["bridge", "split", "merge", "fork", "gap_left", "gap_right"]
 const SPECIAL_PICKS := ["bridge", "split", "merge", "fork", "gap"]
 ## Content nodes put in the tree per tick (see Chunk.attach_some).
 const ATTACH_PER_TICK := 12
+## The village road: how far out it runs, and where its gate stands.
+const DETOUR_DRIFT := 9.0
+const DETOUR_GATE := 52.0
+const DETOUR_OUT_TO := 34.0 ## a gentle turn off, fully out here
 const NARROWING := ["bridge", "merge"]
 ## Plain road with room beside it for side streets.
 const SIDE_STREETS := ["straight", "left", "right", "ramp_up", "ramp_down"]
@@ -31,6 +35,8 @@ var _last_row_s := -INF
 var _pool := {}
 var _plan: Array[String] = []
 var _last_kind := "straight"
+var _speed := 10.0 ## latest base speed, to time planned chunks
+var _detours := {} ## start s (rounded) of planned gap chunks that lead to a gate
 var _next_s := 0.0
 var _next_transform := Transform3D.IDENTITY
 var _next_row_s := 0.0
@@ -86,6 +92,7 @@ static func load_layouts() -> Array[ChunkLayout]:
 ## Keeps the configured number of chunks around the player.
 func update(player_s: float, speed: float) -> void:
 	_player_s = player_s
+	_speed = speed
 	while chunks.size() > 0 and _index_of(player_s) > tuning.chunks_behind:
 		var old: Chunk = chunks.pop_front()
 		old.clear_content()
@@ -274,6 +281,13 @@ func _pick_kind() -> String:
 		# After a fork the road goes up (over the other) or down (under it).
 		if previous == "fork":
 			kind = "ramp_up" if rng.randf() < 0.5 else "ramp_down"
+		# When a gate is due, an outer lane turns off as a road of its own to
+		# the village gate: taking it is a choice made before the roads part.
+		elif not SPECIAL.has(previous) and _time_at(planned_s, _speed) >= next_gate_time:
+			kind = "gap_left" if rng.randf() < 0.5 else "gap_right"
+			_detours[roundi(planned_s)] = true
+			next_gate_time = _time_at(planned_s, _speed) \
+					+ rng.randf_range(tuning.gate_interval_min, tuning.gate_interval_max)
 	# Never turn more than 90 degrees from the start heading, so no loops.
 	var turn: float = Chunk.KINDS[kind].turn
 	if absf(_heading + turn) > 90.0:
@@ -302,7 +316,6 @@ func _fill(chunk: Chunk, speed: float) -> void:
 	if chunk.kind == "merge":
 		_fill_merge(chunk, speed)
 		return
-	_maybe_gate(chunk, speed)
 	if chunk.kind == "fork":
 		_fill_fork(chunk, gap, speed)
 		_next_row_s = end_s + gap
@@ -316,7 +329,10 @@ func _fill(chunk: Chunk, speed: float) -> void:
 		chunk.set_high_lane(rng.randi_range(-1, 1))
 		_add_high_coins(chunk)
 	elif chunk.kind.begins_with("gap"):
-		_shape_gap(chunk, speed)
+		if _detours.erase(roundi(chunk.start_s)):
+			_shape_detour(chunk)
+		else:
+			_shape_gap(chunk, speed)
 	_next_row_s = maxf(_next_row_s, chunk.start_s + 1.0)
 	var layout: ChunkLayout = director.pick(layouts[chunk.kind], _time_at(chunk.start_s, speed))
 	# Any order of the lane columns keeps a layout's rules, and varies it.
@@ -325,7 +341,8 @@ func _fill(chunk: Chunk, speed: float) -> void:
 	var row_index := 0
 	var clear := tuning.gate_clear * speed
 	while _next_row_s < limit:
-		if absf(_next_row_s - gate_s) < clear:
+		# Empty road where you come back from the village (lane 0 onwards).
+		if _next_row_s > gate_s - 2.0 and _next_row_s < gate_s + clear:
 			_next_row_s = gate_s + clear + 0.01 # past it, despite rounding
 			continue
 		var offset := _next_row_s - chunk.start_s
@@ -351,7 +368,7 @@ func _fill(chunk: Chunk, speed: float) -> void:
 	# obstacles there keep the run-in busy without trapping anyone.
 	if not _plan.is_empty() and _plan[0] == "merge" and ChunkLayout.lane_count(chunk.kind) == 3:
 		while _next_row_s < end_s - 2.0:
-			if absf(_next_row_s - gate_s) >= clear:
+			if _next_row_s <= gate_s - 2.0 or _next_row_s >= gate_s + clear:
 				_place(chunk, ["barrel", "hurdle", "rope"][rng.randi_range(0, 2)], _next_row_s - chunk.start_s, 0)
 			_next_row_s += gap
 
@@ -449,6 +466,18 @@ func _shape_gap(chunk: Chunk, speed: float) -> void:
 			spot += maxf(speed * 0.9, 9.0)
 		else:
 			spot += 2.0
+
+
+## The road to the village: the outer lane turns off for good, coins lead
+## along it to the gate, and houses stand beyond. No obstacles on it.
+func _shape_detour(chunk: Chunk) -> void:
+	chunk.set_gap(DETOUR_DRIFT, 0.0, INF, [], DETOUR_GATE + 12.0, DETOUR_OUT_TO)
+	var side := chunk.gap_side()
+	for i in 14:
+		chunk.add_coin(DETOUR_OUT_TO - 8.0 + i * 1.3, side, tuning.lane_width)
+	chunk.add_gate(DETOUR_GATE, side, tuning.lane_width)
+	chunk.add_village(DETOUR_GATE, tuning.lane_width)
+	gate_s = chunk.start_s + DETOUR_GATE
 
 
 ## Shuffles in place with the seeded RNG, so a seed always gives the same track.
@@ -560,41 +589,14 @@ func _cell_kind(ch: String, chunk: Chunk, offset: float, lane: int) -> String:
 	return kinds[rng.randi_range(0, kinds.size() - 1)]
 
 
-## Plans the placeholder 2D gate when its time comes, on plain 3-lane road
-## with empty track for gate_clear seconds on both sides.
-func _maybe_gate(chunk: Chunk, speed: float) -> void:
-	if not SIDE_STREETS.has(chunk.kind):
-		return
-	var clear := tuning.gate_clear * speed
-	var at := chunk.start_s + (next_gate_time - _time_at(chunk.start_s, speed)) * speed
-	at = maxf(at, maxf(chunk.start_s + 8.0, _last_row_s + clear))
-	if at <= chunk.start_s + chunk.length - 8.0:
-		_add_gate(chunk, at, speed)
+## Debug: the next planned chunk turns off to a gate. It shows up once the
+## chunks already built ahead are passed.
+func spawn_gate_now(_player_s: float, _speed_now: float) -> bool:
+	next_gate_time = run_time
+	return true
 
 
-func _add_gate(chunk: Chunk, s: float, speed: float) -> void:
-	chunk.add_gate(s - chunk.start_s, rng.randi_range(-1, 1), tuning.lane_width)
-	gate_s = s
-	next_gate_time = _time_at(s, speed) + rng.randf_range(tuning.gate_interval_min, tuning.gate_interval_max)
-
-
-## Debug: a gate a few seconds ahead, clearing obstacles around it.
-func spawn_gate_now(player_s: float, speed: float) -> bool:
-	var s := player_s + speed * (tuning.gate_show_ahead + 1.0)
-	var clear := tuning.gate_clear * speed
-	for chunk in chunks:
-		var at := maxf(s, chunk.start_s + 8.0)
-		if not SIDE_STREETS.has(chunk.kind) or not chunk.gate.is_empty() or at > chunk.start_s + chunk.length - 8.0:
-			continue
-		for other in chunks:
-			other.remove_obstacles(func(o: Dictionary) -> bool:
-				return absf(o.s - at) < clear or (o.kind == "rolling" and o.s > at and o.s < at + clear * 3.0))
-		_add_gate(chunk, at, speed)
-		return true
-	return false
-
-
-## Shows gates gate_show_ahead seconds before the player reaches them.
+## Gates stand at the end of their own road and are always shown.
 ## Returns seconds to the next gate, from a placed gate or the plan.
 func update_gates(player_s: float, speed: float) -> float:
 	var next := INF
@@ -602,7 +604,7 @@ func update_gates(player_s: float, speed: float) -> float:
 		if chunk.gate.is_empty() or chunk.gate.used:
 			continue
 		var seconds: float = (chunk.gate.s - player_s) / maxf(speed, 1.0)
-		chunk.gate.node.visible = seconds <= tuning.gate_show_ahead
+		chunk.gate.node.visible = true
 		next = minf(next, seconds)
 	return next if next < INF else next_gate_time - run_time
 

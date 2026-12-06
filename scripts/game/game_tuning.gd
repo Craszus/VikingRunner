@@ -53,7 +53,7 @@ extends Resource
 @export var gate_first := 180.0 ## s into the run
 @export var gate_interval_min := 180.0
 @export var gate_interval_max := 300.0
-@export var gate_show_ahead := 3.0 ## s
+@export var gate_show_ahead := 3.0 ## s; not used since gates got their own road
 @export var gate_clear := 1.5 ## s of empty track before and after a gate
 @export var gate_room_time := 2.0 ## s the placeholder text is shown
 @export var gate_fade_time := 0.5
