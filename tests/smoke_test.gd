@@ -10,6 +10,8 @@ func _initialize() -> void:
 
 
 func _run() -> void:
+	# Nothing here reads or writes the player's saved settings.
+	Settings.persist = false
 	var game: Node = _new_game()
 	game.run.invincible = true
 	var worst_pos := 0.0
@@ -66,6 +68,14 @@ func _run() -> void:
 		game.step(DT)
 	_check(game.state == "paused" and game.run.distance == paused_at and game.menus.screen == "pause",
 		"pause stops the run and shows the pause menu")
+	var pause_buttons: Array = game.menus._list.find_children("*", "Button", true, false).map(
+		func(b: Button) -> String: return b.text)
+	_check(pause_buttons == ["FORTSETT", "KONTROLLER", "INNSTILLINGER", "TIL HOVEDMENY"],
+		"the pause menu has its four buttons (%s)" % [pause_buttons])
+	game.menus.show_controls(game.menus.show_pause)
+	_check(game.menus.screen == "controls", "the controls screen opens from pause")
+	game.menus.go_back()
+	_check(game.menus.screen == "pause", "and goes back to it")
 	game.resume()
 	game.step(DT)
 	_check(game.state == "countdown" and game.run.distance == paused_at, "resume counts down 3-2-1 first")
@@ -177,6 +187,8 @@ func _run() -> void:
 	_test_middle_high_route()
 	_test_side_entry("cart")
 	_test_side_entry("barrel")
+	_test_chapters()
+	_test_graphics()
 	print("FAILED: %d" % _failed if _failed else "ALL PASSED")
 	quit(1 if _failed else 0)
 
@@ -1157,6 +1169,123 @@ func _test_middle_high_route() -> void:
 	_check(splits > 0 and bad.is_empty(),
 		"beside a middle high route only jump, slide or climb obstacles (%d routes, %s)" % [splits, bad])
 	game.free()
+
+
+## The chapter map: where a run starts, what opens a chapter, and that it is kept.
+func _test_chapters() -> void:
+	Settings.persist = false
+	Settings.chapters_open = []
+	Settings.chapter = "fjord"
+	var fjord := Chapters.envs("fjord")
+	var starts := {}
+	for i in 6:
+		var game: Node = _new_game()
+		starts[game.track.env_at(0.0)] = true
+		game.free()
+	_check(starts.keys().all(func(env: String) -> bool: return env in fjord),
+		"runs start in Fjordlandet by default (%s)" % [starts.keys()])
+	_check(Chapters.is_open("fjord") and not Chapters.is_open("forest"), "only the first chapter is open at first")
+	Settings.chapter = "forest"
+	_check(Chapters.start() == "fjord", "a locked chapter cannot be started in")
+	for id: String in ["snow", "heath", "valhall"]:
+		Settings.chapters_open.append(id)
+		_check(not Chapters.built(id) and not Chapters.is_open(id), "%s is not made yet: it stays locked" % id)
+	Settings.chapters_open = []
+	Settings.chapter = "fjord"
+
+	# Reaching the forest in a run opens its chapter.
+	var game: Node = _new_game()
+	var s := 0.0
+	while game.track.env_at(s) != "forest" and s < 20000.0:
+		s += 20.0
+	_check(game.track.env_at(s) == "forest", "the forest comes up in the run (at %d m)" % s)
+	game._note_env()
+	_check(not Chapters.is_open("forest"), "the forest is not open before the run gets there")
+	game.run.distance = s
+	game._note_env()
+	_check(Chapters.is_open("forest"), "reaching the forest opens its chapter")
+	game.free()
+
+	# What is open, and the chapter chosen, are kept on the device.
+	var real := Settings.file_path
+	Settings.file_path = "user://test_settings.cfg"
+	Settings.persist = true
+	Settings.chapter = "forest"
+	Settings.graphics = Graphics.LOW
+	Settings.save()
+	Settings.chapters_open = []
+	Settings.chapter = "fjord"
+	Settings.graphics = Graphics.MEDIUM
+	Settings._loaded = false
+	Settings.load_all()
+	_check(Chapters.is_open("forest") and Settings.chapter == "forest", "open chapters and the chosen one are saved and loaded")
+	_check(Settings.graphics == Graphics.LOW, "the graphics level is saved and loaded")
+	Settings.persist = false
+	DirAccess.remove_absolute(ProjectSettings.globalize_path(Settings.file_path))
+	Settings.file_path = real
+	Settings.graphics = Graphics.MEDIUM
+
+	# A run started in the forest: the forest first, everything else as usual.
+	for i in 3:
+		game = _new_game()
+		_check(game.track.env_at(0.0) == "forest" and game.run.distance == 0.0
+			and is_equal_approx(game.run.speed(), game.tuning.start_speed),
+			"a run chosen to start in the forest starts there, at the usual speed")
+		var next := 0.0
+		while game.track.env_at(next) == "forest":
+			next += 20.0
+		_check(next < 400.0, "and goes on into the usual run after it (%s at %d m)" % [game.track.env_at(next), next])
+		for step in 120:
+			game.step(DT)
+		_check(game.run.distance > 5.0 and not game.run.over, "and runs")
+		game.free()
+	Settings.chapters_open = []
+	Settings.chapter = "fjord"
+
+	# From the start menu: SPILL opens the map, START there begins the run.
+	game = _new_game()
+	game.state = "menu"
+	game.menus.show_start()
+	var start_buttons: Array = game.menus._list.find_children("*", "Button", true, false)
+	start_buttons[0].pressed.emit()
+	_check(start_buttons[0].text == "SPILL" and game.menus.screen == "chapters", "SPILL opens the chapter map")
+	game.menus._map.chosen.emit("forest")
+	_check(game.state == "menu", "a locked chapter does not start a run")
+	game.menus._map.chosen.emit(Chapters.FIRST)
+	_check(game.state == "running" and game.menus.screen == "", "START on the map begins the run")
+	game.free()
+
+
+## The GRAFIKK setting changes what is drawn, and what stands beside the path.
+func _test_graphics() -> void:
+	var game: Node = _new_game()
+	var view: Viewport = game.get_viewport()
+	var sun: DirectionalLight3D = game._sun
+	Settings.graphics = Graphics.LOW
+	game.menus.graphics_changed.emit()
+	_check(view.msaa_3d == Viewport.MSAA_DISABLED and is_equal_approx(view.scaling_3d_scale, 0.75)
+		and not sun.shadow_enabled and Graphics.clutter < 0.6 and Graphics.fauna < 1.0 and not game._env.glow_enabled,
+		"Lav: no MSAA, no shadows, smaller picture, less beside the path")
+	Settings.graphics = Graphics.HIGH
+	game.menus.graphics_changed.emit()
+	_check(view.msaa_3d == Viewport.MSAA_4X and view.scaling_3d_scale == 1.0 and sun.shadow_enabled
+		and sun.directional_shadow_max_distance > 50.0, "Høy: MSAA 4x, long shadows, full size")
+	Settings.graphics = Graphics.MEDIUM
+	game.menus.graphics_changed.emit()
+	_check(view.msaa_3d == Viewport.MSAA_2X and view.scaling_3d_scale == 1.0 and sun.shadow_enabled
+		and is_equal_approx(sun.directional_shadow_max_distance, 35.0) and Graphics.clutter == 1.0,
+		"Middels: MSAA 2x, shadows to 35 m, full size, everything beside the path")
+	# Lav still builds a road to run on.
+	Settings.graphics = Graphics.LOW
+	game.free()
+	game = _new_game()
+	game.run.invincible = true
+	for i in 60 * 20:
+		game.step(DT)
+	_check(game.run.distance > 150.0, "a run on Lav goes on (%d m)" % game.run.distance)
+	game.free()
+	Settings.graphics = Graphics.MEDIUM
+	Graphics.apply(root)
 
 
 func _new_game(kind := "", obstacle := "") -> Node:

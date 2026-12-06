@@ -75,3 +75,12 @@ Til sammen under 100k trekanter på skjermen og under 150 tegnekall.
 6. Vikingen i Blender: ned til omtrent 7k trekanter, bake teksturen, rigge med Rigify, og lage animasjoner for løp, hopp, skli og stillestående.
 7. Trollet på samme måte.
 8. Sammenligne skjermbilder med referansene. Det som ikke holder, går til Meshy.
+
+## 2D-seksjonene (2,5D), fra 2026-12-06
+
+Seksjonene bak portene tegnes som et malt bilde i lag, etter 2,5D-referansene i `docs/references/25d_*.jpg`.
+
+- **Male:** `python tools/comfy/pf_paint.py` maler flater, utklipp og bakgrunner lokalt med ComfyUI/Qwen til `art/generated/pf/`. Alle ledetekstene står i skriptet.
+- **Teksturer:** `python tools/make_pf_textures.py` lager `textures/pf/pf_tiles.png` (flater som gjentas, en teksturtabell), `pf_atlas.png` (utklipp og lys), `bg_<sted>.png` (fjerneste lag) og `scripts/platformer/pf_atlas.gd` (hvor hver bit ligger). Kjør `godot --headless --path . --import` etterpå.
+- **I spillet:** `scripts/platformer/pf_batch.gd` samler alt i sju masker (ett tegnekall per lag): flater, bakgrunn, utklipp bak, lys bak, spilleplan, lys, forgrunn. Lyset fra ild er bakt inn i et lite lyskart per bane. Forgrunnen forsvinner i shaderen overalt der noen kan stå. `platform_art.gd` bygger banen per tema (`longhouse`, `roofs`, `fjord`, `barrow`, `ship`).
+- **Sammenligne:** `godot --path . -s res://tools/pf_shots.gd -- <banenummer> <mappe> [x,x,x]` tar skjermbilder og skriver ut tegnekall og bildetid.

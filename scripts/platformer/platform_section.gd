@@ -45,6 +45,7 @@ var gates := {} ## "G"/"K": Array of nodes
 var bolts: Array[Dictionary] = [] ## the volve's rune bolts: {pos, vel, node, life}
 var exit_cell := Vector2i.ZERO
 var _axe: Node3D
+var _shadow: Node3D ## the soft shadow under the player's feet
 
 
 func setup(data: Dictionary, game_tuning: GameTuning, runner: Player) -> void:
@@ -67,6 +68,7 @@ func setup(data: Dictionary, game_tuning: GameTuning, runner: Player) -> void:
 		for cell in level.find(c):
 			var kind: String = PlatformEnemy.KINDS[c]
 			var node := EnemyArt.build(kind)
+			node.add_child(PlatformArt.shadow(1.5 if kind == "wolf" else 1.0))
 			add_child(node)
 			# They start off walking away from you.
 			var away := 1 if cell.x >= start.x else -1
@@ -98,6 +100,8 @@ func setup(data: Dictionary, game_tuning: GameTuning, runner: Player) -> void:
 	_axe = PlatformArt.axe()
 	_axe.visible = false
 	add_child(_axe)
+	_shadow = PlatformArt.shadow()
+	add_child(_shadow)
 	_place_player()
 
 
@@ -453,6 +457,11 @@ func _place_player() -> void:
 	var turn := 0.0 if climbing else -PI / 2.0 * facing
 	player.transform = global_transform * Transform3D(Basis(Vector3.UP, turn), Vector3(pos.x, pos.y, 0.0))
 	player.visible = _hurt <= 0.0 or fmod(_hurt, 0.2) > 0.08
+	# The shadow lies on what is under your feet, smaller the higher you are.
+	var under := _ground_under()
+	_shadow.visible = under > -50.0 and not climbing
+	_shadow.position = Vector3(pos.x, under + 0.02, -0.3)
+	_shadow.scale = Vector3(3.2, 1.0, 1.0) * clampf(1.0 - (pos.y - under) * 0.22, 0.35, 1.0)
 	var pace := "run" if absf(vel.x) > 0.5 * tuning.pf_run_speed else "walk"
 	var state := "jump" if not on_floor and not climbing else (pace if absf(vel.x) > 0.5 else "idle")
 	if _stun > 0.0 and _hurt > 0.0:
@@ -470,6 +479,16 @@ func _place_player() -> void:
 		var u := 1.0 - _attack / tuning.pf_attack_time
 		_axe.position = Vector3(pos.x + facing * 0.55, pos.y + 1.1, 0.3)
 		_axe.rotation = Vector3(0.0, 0.0, -facing * lerpf(-1.2, 1.6, u))
+
+
+## The height of what the player would land on, straight down (for the
+## shadow only); -99 over a drop.
+func _ground_under() -> float:
+	var cx := floori(pos.x)
+	for cy in range(floori(pos.y + 0.05) - 1, -1, -1):
+		if level.solid(cx, cy) or level.one_way(cx, cy):
+			return cy + 1.0
+	return -99.0
 
 
 ## Where the camera should look (on the play plane).

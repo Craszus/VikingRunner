@@ -448,6 +448,8 @@ const NEAR_ONLY := {"tuft": 60.0, "fern": 75.0, "bush": 130.0, "cairn": 130.0, "
 ## What takes the colour of the trees of the environment.
 const TREES := ["pine", "pine_small", "pine_far", "big_pine"]
 const PLANTS := ["fern", "tuft"]
+## What the GRAFIKK setting leaves some of out (Graphics.clutter).
+const THINNED := ["fern", "tuft", "bush", "rock", "cairn", "stump", "log"]
 
 
 ## Trees, rocks, bushes and so on for one chunk, as batches (one draw call
@@ -525,6 +527,10 @@ class DressJob:
 			var shade := rng.randf()
 			if not _clear.call(o, side, d):
 				continue
+			# GRAFIKK: on Lav only a share of the small things is placed (trees and
+			# what the place is made of stay). The draws above are made all the same.
+			if Graphics.clutter < 1.0 and THINNED.has(item[0]) and fposmod(shade * 7.919, 1.0) >= Graphics.clutter:
+				continue
 			var edge := spec.half_at(o, side) + spec.apart_at(o)
 			var f: Transform3D = spec.frame.call(o)
 			var at := f * Vector3(side * (edge + d), spec.height(o, side, d) - item[6] * size, 0.0)
@@ -550,6 +556,9 @@ static func fauna(spec: Spec, clear: Callable) -> Node3D:
 		return null
 	var rng := RandomNumberGenerator.new()
 	rng.seed = spec.seed * 53 + roundi(spec.s0) * 7 + 1
+	# GRAFIKK: on Lav only some stretches have animals.
+	if Graphics.fauna < 1.0 and rng.randf() >= Graphics.fauna:
+		return null
 	var herd := Fauna.Herd.new()
 	# (The first 16 m of a chunk may still be the land of the one before.)
 	var first := spec.from + 16.0

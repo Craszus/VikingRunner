@@ -76,11 +76,14 @@ var spawn_usec := 0
 var work_usec := 0
 
 
-func setup(game_tuning: GameTuning, seed_value: int) -> void:
+## start_envs: the environments the run may start in (a chapter's, see
+## Chapters); empty for any.
+func setup(game_tuning: GameTuning, seed_value: int, start_envs: Array = []) -> void:
 	tuning = game_tuning
 	rng.seed = seed_value
 	director = DifficultyDirector.new(tuning, seed_value + 1)
 	plan = Envs.Plan.new(seed_value)
+	plan.first = start_envs
 	_art_seed = seed_value
 	side_entry_chance = tuning.side_entry_chance
 	next_gate_time = tuning.gate_first
@@ -420,6 +423,12 @@ func water_drop(s: float) -> float:
 		_water_floor = minf(move_toward(_water_floor, low, absf(s - _water_s) * 0.03), h)
 	_water_s = s
 	return h - _water_floor + plan.drop_at(s)
+
+
+## The environment at s.
+func env_at(s: float) -> String:
+	plan.forced = forced_env
+	return plan.env_at(s)
 
 
 ## Sky, fog and light where the player is (see Envs.DATA.look).

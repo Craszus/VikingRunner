@@ -47,6 +47,28 @@ Nytt i v0.17.0:
 - **Ny bane etter sporvalg:** banen tones mykt inn med en oppløsning (0,45 s) i stedet for å dukke opp på én gang.
 - **Mindre hakking:** arbeidet med å bygge nye banebiter fordeles på flere bilder med en fast tidsramme per bilde. Det verste bildet på PC gikk fra 21,8 til 4,0 ms.
 
+Nytt i v0.18.0:
+- **Malte 2D-baner** (referanser `docs/references/25d_*.jpg`):
+  - Banene er malte lag i stedet for flate bokser: forgrunn, spilleplan, utklipp, lys og malt bakgrunn med dis.
+  - Fakkel- og bållys er bakt inn i et lyskart.
+  - Spilleplanet har blekkstreker langs kantene og kontaktskygge under figurene.
+  - Forgrunnen viskes bort der den ville dekket noe du kan stå på.
+  - Laget med `tools/comfy/pf_paint.py` og `tools/make_pf_textures.py`. Koden er i `scripts/platformer/pf_batch.gd` og `platform_art.gd`.
+- **To nye baner:** Gravhaugen (stein, fakler, runesteiner) og Langskipene (dekk, seil og skjold på ripa). Det er nå fem 2D-baner.
+- **Nye menyer** i treskilt-stil med jernbånd, runer, tauknapper med bronsemedaljonger og egen utskåret skrift (`tools/make_ui_font.py`). Bak menyene ligger et langhus, eller spillet uskarpt.
+  - Pausemenyen har Fortsett, Kontroller, Innstillinger og Til hovedmeny.
+  - Kontroller er en ny side som viser styringen i løpet og i 2D.
+- **Grafikk: Lav / Middels / Høy** i innstillingene (`scripts/game/graphics.gd`):
+  - Lav slår av kantutjevning, skygger og glød, tegner i 75 % oppløsning og har mindre pynt og færre dyr.
+  - Middels er som før.
+  - Høy har 4× kantutjevning og lengre, mykere skygger.
+- **Kapittelvalg:** Spill åpner et kart.
+  - Fjordlandet er alltid åpent.
+  - Den mørke skogen åpnes første gang du når skogen i et løp.
+  - Tåkeheim, Jutehavet og Valhalls port kommer senere.
+  - Løpet starter i valgt kapittel og fortsetter så som vanlig.
+- **Testene** skriver ikke lenger til den ekte lagringsfilen.
+
 ## Oppdatering
 Spillet sjekker GitHub ved oppstart (siste release). Finnes det en nyere versjon, dukker knappen «Ny versjon … – oppdater» opp nederst ved start av et løp og når løpet er over. Trykk på den, så lastes den nye versjonen ned inne i spillet (med en grønn fremdriftslinje over knappen), og Androids installasjon åpnes av seg selv: ett trykk på «Installer», så er den lagt over den gamle (data beholdes). Første gang ber Android deg tillate at Viking Runner installerer apper. På Windows åpnes nedlastingssiden i stedet. Versjonen som kjører, står nederst til venstre. Ved ny versjon bumpes `config/version` i `project.godot` sammen med `version/code` og `version/name` i `export_presets.cfg`.
 

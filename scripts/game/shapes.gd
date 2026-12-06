@@ -150,6 +150,11 @@ static func _rune(size: float, glyph: float) -> MeshInstance3D:
 	return node
 
 
+## A rune of any size (see RUNE_COUNT and RUNE_STONE), for the 2D sections. Not pooled.
+static func rune_card(size: float, glyph: float) -> MeshInstance3D:
+	return _rune(size, glyph)
+
+
 ## A coin (a gold rune), reused from a pool when one is free.
 static func coin() -> MeshInstance3D:
 	if not _coin_pool.is_empty():

@@ -33,6 +33,8 @@ var _room_focus := Vector2.ZERO ## where the side camera looks, smoothed
 var _room_result := ""
 var pad := TouchPad.new()
 var _env: Environment
+var _chapter := "" ## the chapter this run was built to start in (Chapters)
+var _env_here := "" ## the environment the run is in, as last noted
 var _sun: DirectionalLight3D
 var _env_saved := {}
 var scenery := Scenery.new()
@@ -62,10 +64,13 @@ func _ready() -> void:
 	DebugPanel.load_camera(tuning)
 	run = RunState.new(tuning)
 	_build_environment()
+	Graphics.apply(get_viewport(), _sun, _env)
 	add_child(track)
 	seed_value = DebugPanel.saved.get("seed", randi() % 1000000)
 	DebugPanel.apply_saved(run, track)
-	track.setup(tuning, seed_value)
+	# The run starts in the chapter chosen on the map (Chapters).
+	_chapter = Chapters.start()
+	track.setup(tuning, seed_value, Chapters.envs(_chapter))
 	add_child(player)
 	player.setup(tuning)
 	var troll_model := Props.character("troll")
@@ -111,7 +116,8 @@ func _ready() -> void:
 	add_child(pad)
 	menus.tuning = tuning
 	add_child(menus)
-	menus.play_pressed.connect(_start_run)
+	menus.chapter_chosen.connect(_start_chapter)
+	menus.graphics_changed.connect(func() -> void: Graphics.apply(get_viewport(), _sun, _env))
 	menus.resume_pressed.connect(resume)
 	menus.continue_pressed.connect(_continue)
 	menus.again_pressed.connect(func() -> void:
@@ -154,7 +160,7 @@ func _warm_up_shaders() -> void:
 	for node: Node3D in [PlatformArt.crate(), EnemyArt.build("wolf"), EnemyArt.build("vette"),
 			EnemyArt.build("viking"), EnemyArt.build("draug"), EnemyArt.build("volve"), EnemyArt.bolt(), PlatformArt.rune(), PlatformArt.lever(),
 			PlatformArt.flag(), PlatformArt.gate(), PlatformArt.axe(), PlatformArt.entrance("longhouse"),
-			PlatformArt.entrance("mound"), PlatformArt.entrance("portal")]:
+			PlatformArt.entrance("mound"), PlatformArt.entrance("portal"), PlatformArt.warm_up()]:
 		warm.add_child(node)
 	for color: Color in [Shapes.GROUND, Shapes.LINE, Shapes.HOLE_EDGE, Shapes.HOUSE, Shapes.ROOF]:
 		var two := Shapes.box(Vector3.ONE, color)
@@ -189,10 +195,38 @@ func restart() -> void:
 	get_tree().reload_current_scene()
 
 
+## The chapter picked on the map: the world that waits behind the menu is
+## used if it is that chapter's, else the run is built again there.
+func _start_chapter(id: String) -> void:
+	if not Chapters.is_open(id):
+		return
+	Settings.chapter = id
+	Settings.save()
+	if id == _chapter:
+		_start_run()
+	else:
+		Settings.skip_menu = true
+		restart()
+
+
 func _start_run() -> void:
 	menus.hide_all()
 	input.clear()
 	state = "running"
+
+
+## Opens the chapter of the environment the run has come to (Chapters), the
+## first time it gets there.
+func _note_env() -> void:
+	if track.forced_env != "":
+		return
+	var env := track.env_at(run.distance)
+	if env == _env_here:
+		return
+	_env_here = env
+	var opened := Chapters.reach(env)
+	if opened != "":
+		hud.show_hint("Nytt kapittel åpnet: %s" % opened, 4.0)
 
 
 func pause() -> void:
@@ -223,12 +257,8 @@ func _notification(what: int) -> void:
 			get_tree().quit()
 		elif menus.screen == "pause":
 			resume()
-		elif menus.screen == "settings":
-			Settings.save()
-			if state == "menu":
-				menus.show_start()
-			else:
-				menus.show_pause()
+		else:
+			menus.go_back()
 
 
 func _on_run_over() -> void:
@@ -320,6 +350,7 @@ func step(delta: float) -> void:
 		run.fall()
 	_check_collisions(old_s)
 	_check_gates(old_s)
+	_note_env()
 	_after_hits()
 	next_gate_in = track.update_gates(run.distance, run.speed())
 	_shift_origin()

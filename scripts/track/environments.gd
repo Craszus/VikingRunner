@@ -91,6 +91,7 @@ static func layer(name: String) -> float:
 ## the run goes on; the same seed always gives the same ones.
 class Plan:
 	var forced := "" ## debug: only this environment
+	var first: Array = [] ## the run starts in one of these (a chapter's); empty: in any
 	var _rng := RandomNumberGenerator.new()
 	var _stretches: Array[Dictionary] = [] ## {env, from, to, water_side}
 
@@ -115,7 +116,9 @@ class Plan:
 		var env: String
 		var from := 0.0
 		if _stretches.is_empty():
-			env = Envs.DATA.keys()[_rng.randi_range(0, Envs.DATA.size() - 1)]
+			# (The same draw whether or not the start is chosen, so the rest of the plan does not depend on it.)
+			var roll := _rng.randi_range(0, Envs.DATA.size() - 1)
+			env = Envs.DATA.keys()[roll] if first.is_empty() else first[roll % first.size()]
 		else:
 			var last: Dictionary = _stretches[-1]
 			from = last.to

@@ -68,9 +68,14 @@ func _ready() -> void:
 	_platform.add_child(_runes)
 	column.add_child(_platform)
 
-	_pause.text = "II"
-	_pause.custom_minimum_size = Vector2(84, 84)
-	_pause.add_theme_font_size_override("font_size", 34)
+	# A bronze ring round blue enamel, as in the menu references.
+	_pause.icon = UiTheme.piece("pause")
+	_pause.expand_icon = true
+	_pause.custom_minimum_size = Vector2(88, 88)
+	for state in ["normal", "hover", "pressed", "disabled", "focus"]:
+		_pause.add_theme_stylebox_override(state, StyleBoxEmpty.new())
+	_pause.add_theme_color_override("icon_pressed_color", Color(0.75, 0.75, 0.8))
+	_pause.add_theme_color_override("icon_hover_color", Color(1.1, 1.1, 1.1))
 	_pause.focus_mode = Control.FOCUS_NONE
 	_pause.set_anchors_and_offsets_preset(Control.PRESET_TOP_RIGHT, Control.PRESET_MODE_MINSIZE, 20)
 	_pause.grow_horizontal = Control.GROW_DIRECTION_BEGIN
@@ -125,6 +130,18 @@ func _ready() -> void:
 	_countdown.add_theme_constant_override("outline_size", 20)
 	_countdown.visible = false
 	_root.add_child(_countdown)
+	get_viewport().size_changed.connect(_layout)
+	_layout()
+
+
+## Keeps the corners clear of notches and rounded corners.
+func _layout() -> void:
+	var inset := UiTheme.safe_insets(get_viewport())
+	_stats.position = Vector2(20 + inset.x, 20 + inset.y)
+	_pause.set_anchors_and_offsets_preset(Control.PRESET_TOP_RIGHT, Control.PRESET_MODE_MINSIZE, 20)
+	_pause.position += Vector2(-inset.z, inset.y)
+	_fps.set_anchors_and_offsets_preset(Control.PRESET_TOP_RIGHT, Control.PRESET_MODE_MINSIZE, 20)
+	_fps.position += Vector2(-inset.z, inset.y + 110.0)
 
 
 ## running: false on the menus, which hides the pause button and warning.

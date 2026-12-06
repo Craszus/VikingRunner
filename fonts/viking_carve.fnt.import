@@ -1,0 +1,17 @@
+[remap]
+
+importer="font_data_bmfont"
+type="FontFile"
+uid="uid://nfwxu1bntri2"
+path="res://.godot/imported/viking_carve.fnt-eaba2cff7f29037b2acf057bfbef24d4.fontdata"
+
+[deps]
+
+source_file="res://fonts/viking_carve.fnt"
+dest_files=["res://.godot/imported/viking_carve.fnt-eaba2cff7f29037b2acf057bfbef24d4.fontdata"]
+
+[params]
+
+fallbacks=[]
+compress=true
+scaling_mode=2
