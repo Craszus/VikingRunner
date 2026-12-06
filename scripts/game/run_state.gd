@@ -18,6 +18,7 @@ var gates_entered := 0
 var shield_left := 0.0 ## after continuing: nothing can hit you or make you fall
 var continues := 0 ## bought in this run
 var coins_recorded := 0 ## coins of this run already added to the total
+var extra_distance := 0.0 ## m run in the 2D village, off the track
 
 
 func _init(game_tuning: GameTuning) -> void:
@@ -39,13 +40,23 @@ func speed() -> float:
 
 
 func step(delta: float) -> void:
-	time += delta
 	distance += speed() * delta
+	tick(delta)
+
+
+## Everything but moving along the track (the 2D village has its own road).
+func tick(delta: float) -> void:
+	time += delta
 	slow_left = maxf(slow_left - delta, 0.0)
 	troll_left = maxf(troll_left - delta, 0.0)
 	grace_left = maxf(grace_left - delta, 0.0)
 	resume_left = maxf(resume_left - delta, 0.0)
 	shield_left = maxf(shield_left - delta, 0.0)
+
+
+## Distance for the score: the track and the village roads together.
+func total_distance() -> int:
+	return int(distance + extra_distance)
 
 
 ## Coins it costs to continue now: doubles with each continue in this run.

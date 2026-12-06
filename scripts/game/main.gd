@@ -24,7 +24,12 @@ var warnings := 0
 var seed_value := 0
 var gate_times: Array[float] = [] ## run time at every gate reached, taken or not
 var next_gate_in := INF ## seconds, for the debug panel
-var _room_time := -1.0 ## >= 0 while in the placeholder 2D room
+var _room_phase := "" ## "", "fade_in", "run", "fade_out", "fade_back": the 2D village
+var _room_t := 0.0 ## s into the current room phase
+var _room: Village
+var _room_d := 0.0 ## m along the village road
+var _room_speed := 0.0
+var _room_side := 0.0 ## 0 camera behind, 1 camera at the side (eased)
 var _camera_frame := Transform3D.IDENTITY
 var _troll_distance := 12.0
 var _troll_lateral := 0.0
@@ -60,12 +65,16 @@ func _ready() -> void:
 	add_child(troll)
 	add_child(camera)
 	warning_sound.stream = Sfx.warning()
+	Sound.ensure_buses()
+	warning_sound.bus = "Sfx"
 	add_child(warning_sound)
 	camera.fov = 65.0
 	camera.far = 300.0
 	input.buffer_time = tuning.input_buffer
 	player.cross = _cross_fork
 	if DisplayServer.get_name() != "headless":
+		add_child(Sound.new())
+		Sound.music("run")
 		var updater := Updater.new()
 		updater.game = self
 		add_child(updater)
@@ -115,12 +124,16 @@ func _warm_up_shaders() -> void:
 	var kinds: Array = ObstacleTypes.DATA.keys() + ["gate", "barrel_lying"]
 	for kind: String in kinds:
 		warm.add_child(ObstacleTypes.build(kind))
-	for color: Color in [Shapes.GROUND, Shapes.LINE, Shapes.HOLE_EDGE, Shapes.HOUSE, Shapes.ROOF]:
+	for color: Color in [Shapes.GROUND, Shapes.LINE, Shapes.HOLE_EDGE, Shapes.HOUSE, Shapes.ROOF,
+			Village.GRASS, Village.EARTH, Village.WATER, Village.MOUNTAIN, Village.TREE]:
 		var two := Shapes.box(Vector3.ONE, color)
 		two.material_override = Shapes.two_sided(color)
 		warm.add_child(two)
 		warm.add_child(Shapes.box(Vector3.ONE, color))
 	warm.add_child(Shapes.cylinder(0.3, 0.08, Shapes.COIN))
+	var cone := MeshInstance3D.new()
+	cone.mesh = Village._cone()
+	warm.add_child(cone)
 	var label := Label3D.new()
 	label.text = "LANDSBY"
 	label.outline_size = 12
@@ -173,10 +186,11 @@ func _notification(what: int) -> void:
 
 func _on_run_over() -> void:
 	state = "over"
+	Sound.play("crash")
 	Settings.buzz(250)
-	var best := Settings.record(int(run.distance), run.coins - run.coins_recorded)
+	var best := Settings.record(run.total_distance(), run.coins - run.coins_recorded)
 	run.coins_recorded = run.coins
-	menus.show_over(run.crashed, int(run.distance), run.coins, best, run.continue_price(), Settings.total_coins)
+	menus.show_over(run.crashed, run.total_distance(), run.coins, best, run.continue_price(), Settings.total_coins)
 
 
 ## Pays to run on from where you were caught: 3-2-1, then a short shield.
@@ -189,6 +203,7 @@ func _continue() -> void:
 	input.clear()
 	_countdown_left = tuning.continue_countdown
 	state = "countdown"
+	Sound.play("count")
 
 
 func _physics_process(delta: float) -> void:
@@ -201,15 +216,21 @@ func step(delta: float) -> void:
 		_on_run_over()
 	# Stopped, but the camera still follows its settings (and the screen turning).
 	if state == "countdown":
+		var shown := ceili(_countdown_left)
 		_countdown_left -= delta
+		if ceili(_countdown_left) != shown:
+			Sound.play("count" if _countdown_left > 0.0 else "go")
 		hud.show_countdown(_countdown_left)
 		if _countdown_left <= 0.0:
 			state = "running"
 	if run.over or camera_preview or state != "running":
-		_place(delta)
+		if _room != null:
+			_place_room(delta)
+		else:
+			_place(delta)
 		hud.refresh(run, state == "running" or state == "countdown")
 		return
-	if _room_time >= 0.0:
+	if in_room():
 		_step_room(delta)
 		return
 	player.set_layout(track.layout_at(run.distance, run.speed()))
@@ -220,7 +241,7 @@ func step(delta: float) -> void:
 	player.drift_lane = here.gap_side()
 	player.drift = here.drift(into)
 	player.gap_open = here.separated(into)
-	input.process_buffer(delta, player.try_action)
+	input.process_buffer(delta, _act)
 	if player.fell_off:
 		player.fell_off = false
 		run.fall()
@@ -249,16 +270,31 @@ func step(delta: float) -> void:
 		run.fall()
 	_check_collisions(old_s)
 	_check_gates(old_s)
-	var hit_now := run.troll_left > 0.0
-	if hit_now and not _hit_before and not run.over:
-		Settings.buzz(80)
-	_hit_before = hit_now
+	_after_hits()
 	next_gate_in = track.update_gates(run.distance, run.speed())
 	_shift_origin()
 	# Blinks while the shield after a continue lasts.
 	player.visible = run.shield_left <= 0.0 or fmod(run.shield_left, 0.25) > 0.1
 	_place(delta)
 	hud.refresh(run)
+
+
+## Input actions, with a sound when a jump or slide is taken.
+func _act(action: String) -> bool:
+	var done := player.try_action(action)
+	if done and (action == "jump" or action == "slide"):
+		Sound.play(action)
+	return done
+
+
+## A buzz, a thud and the troll's roar when a hit lands.
+func _after_hits() -> void:
+	var hit_now := run.troll_left > 0.0
+	if hit_now and not _hit_before and not run.over:
+		Settings.buzz(80)
+		Sound.play("hit")
+		Sound.play("troll")
+	_hit_before = hit_now
 
 
 func _check_collisions(old_s: float) -> void:
@@ -294,6 +330,7 @@ func _check_collisions(old_s: float) -> void:
 				c.taken = true
 				c.node.visible = false
 				run.coins += c.get("value", 1)
+				Sound.play("treasure" if c.get("value", 1) > 1 else "coin")
 
 
 ## Running through a gate's lane enters the placeholder 2D room.
@@ -305,34 +342,146 @@ func _check_gates(old_s: float) -> void:
 		gate.used = true
 		gate_times.append(run.time)
 		if absf(player.lateral - gate.x) < 1.3:
-			_room_time = 0.0
+			_room_phase = "fade_in"
+			_room_t = 0.0
+			Sound.play("gate")
 
 
-## Fade to black, show the room name, fade back and resume slower.
+## Through the gate: a short fade, then the 2D village. The camera swings
+## round to the side as you start running, and back behind you near the
+## end; a fade at the way out puts you back on the main road, slower.
 func _step_room(delta: float) -> void:
-	_room_time += delta
+	_room_t += delta
 	var fade := tuning.gate_fade_time
-	var hold := tuning.gate_room_time
-	var darkness := 1.0
-	if _room_time < fade:
-		darkness = _room_time / fade
-	elif _room_time > fade + hold:
-		darkness = 1.0 - (_room_time - fade - hold) / fade
-	hud.show_room(clampf(darkness, 0.0, 1.0))
-	# While the screen is black, back from the village road onto the main road.
-	if _room_time >= fade and _room_time - delta < fade:
-		player.drift_lane = 0
-		player.place_in_lane(0)
-		_place(0.0)
-		reset_physics_interpolation()
-	if _room_time >= fade * 2.0 + hold:
-		_room_time = -1.0
-		hud.show_room(0.0)
-		run.leave_gate_room()
+	match _room_phase:
+		"fade_in":
+			hud.show_room(clampf(_room_t / fade, 0.0, 1.0))
+			_place(delta)
+			if _room_t >= fade:
+				_open_room()
+		"run":
+			hud.show_room(clampf(1.0 - _room_t / fade, 0.0, 1.0))
+			_run_room(delta)
+			if _room_d >= _room.length - 2.0:
+				_room_phase = "fade_out"
+				_room_t = 0.0
+		"fade_out":
+			hud.show_room(clampf(_room_t / fade, 0.0, 1.0))
+			_run_room(delta)
+			if _room_t >= fade:
+				_close_room()
+		"fade_back":
+			hud.show_room(clampf(1.0 - _room_t / fade, 0.0, 1.0))
+			_place(delta)
+			if _room_t >= fade:
+				_room_phase = ""
+				hud.show_room(0.0)
+				run.leave_gate_room()
 
 
 func in_room() -> bool:
-	return _room_time >= 0.0
+	return _room_phase != ""
+
+
+func _open_room() -> void:
+	var rng := RandomNumberGenerator.new()
+	rng.seed = seed_value * 31 + run.gates_entered
+	_room = Village.new()
+	add_child(_room)
+	_room_speed = clampf(run.base_speed() * tuning.village_speed, 8.0, 14.0)
+	_room.build(rng, _room_speed, rng.randf_range(tuning.village_min, tuning.village_max), tuning)
+	# The track is hidden meanwhile, so the village can lie over it, its
+	# middle at the origin (so the run never gets far from it).
+	_room.position = Vector3(0.0, 0.0, _room.length * 0.5)
+	_room_d = 0.0
+	_room_side = 0.0
+	_room_phase = "run"
+	_room_t = 0.0
+	track.visible = false
+	player.drift_lane = 0
+	player.gap_open = false
+	player.can_fall = false
+	player.set_layout("single")
+	player.place_in_lane(0)
+	input.clear()
+	_place_room(0.0)
+	reset_physics_interpolation()
+	Sound.music("village")
+
+
+func _close_room() -> void:
+	_room.queue_free()
+	_room = null
+	track.visible = true
+	player.set_layout("full")
+	player.place_in_lane(0)
+	_camera_frame = track.frame_at(run.distance)
+	_place(0.0)
+	reset_physics_interpolation()
+	_room_phase = "fade_back"
+	_room_t = 0.0
+	Sound.music("run")
+
+
+## One tick on the village road.
+func _run_room(delta: float) -> void:
+	input.process_buffer(delta, _act)
+	run.tick(delta)
+	var moved := _room_speed * run.speed() / run.base_speed() * delta
+	_room_d += moved
+	run.extra_distance += moved
+	player.step(delta, 0.0)
+	if _room.in_gap(_room_d) and player.jump_time < 0.0 and player.height <= 0.05:
+		run.fall()
+	var bottom := player.height
+	var top := bottom + player.body_height()
+	for o in _room.obstacles:
+		if o.hit or absf(o.d - _room_d) > o.depth * 0.5 + PLAYER_HALF_DEPTH:
+			continue
+		if bottom < o.y_max and top > o.y_min:
+			o.hit = true
+			player.stagger()
+			run.hit(false)
+	for c in _room.coins:
+		if not c.taken and absf(c.d - _room_d) < 0.7 and bottom < c.y + 1.2 and bottom > c.y - 1.0:
+			c.taken = true
+			c.node.visible = false
+			run.coins += 1
+			Sound.play("coin")
+	_after_hits()
+	_place_room(delta)
+	hud.refresh(run)
+
+
+## Camera, player and troll in the village. The camera eases between the
+## view from behind (as on the track) and the flat view from the side.
+func _place_room(delta: float) -> void:
+	var base := _room.global_transform
+	player.transform = base * Transform3D(Basis(), Vector3(0.0, 0.0, -_room_d))
+	var side_wanted := 1.0 if _room_d > 3.0 and _room_d < _room.length - 14.0 else 0.0
+	_room_side = side_wanted if delta == 0.0 and side_wanted == 0.0 else 		move_toward(_room_side, side_wanted, delta / tuning.village_turn)
+	var s := smoothstep(0.0, 1.0, _room_side)
+	var t := _fit_camera(delta)
+	var up := lerpf(tuning.camera_up, tuning.portrait_up, t)
+	var back := lerpf(tuning.camera_back, tuning.portrait_back, t)
+	var aim := lerpf(tuning.camera_look_ahead, tuning.portrait_look_ahead, t)
+	var lift := player.height * 0.3
+	var behind_at := Vector3(0.0, up, -_room_d + back)
+	var behind_look := Vector3(0.0, 0.8, -_room_d - aim)
+	var ahead := lerpf(3.0, 2.0, t)
+	var height := lerpf(1.8, 2.6, t) + lift
+	var side_at := Vector3(tuning.village_side_distance, height, -_room_d - ahead)
+	var side_look := Vector3(0.0, height, -_room_d - ahead)
+	camera.position = base * behind_at.lerp(side_at, s)
+	camera.look_at(base * behind_look.lerp(side_look, s))
+	var side_fov := lerpf(tuning.village_side_fov, tuning.village_side_fov_upright, t)
+	camera.size = lerpf(camera.size, 2.0 * camera.near * tan(deg_to_rad(side_fov * 0.5)), s)
+	camera.frustum_offset = camera.frustum_offset.lerp(Vector2.ZERO, s)
+	# The troll chases you through the village too, on your heels.
+	var target := 2.8 if run.troll_left > 0.0 or run.over else 12.0
+	_troll_distance = move_toward(_troll_distance, target, delta * 14.0)
+	troll.visible = _troll_distance < 11.0
+	troll.transform = base * Transform3D(Basis(), Vector3(0.0, 1.2, -_room_d + _troll_distance))
 
 
 func _shift_origin() -> void:

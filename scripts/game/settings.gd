@@ -3,7 +3,8 @@ class_name Settings
 
 const FILE := "user://settings.cfg"
 
-static var volume := 0.8 ## 0..1, the whole game
+static var volume := 0.8 ## 0..1, sound effects
+static var music := 0.6 ## 0..1, music
 static var vibration := true ## a short buzz when you are hit
 static var swipe := 1.0 ## swipe length needed, 0.5 (short) .. 1.5 (long)
 static var show_fps := false
@@ -21,6 +22,7 @@ static func load_all() -> void:
 	var file := ConfigFile.new()
 	if file.load(FILE) == OK:
 		volume = file.get_value("settings", "volume", volume)
+		music = file.get_value("settings", "music", music)
 		vibration = file.get_value("settings", "vibration", vibration)
 		swipe = file.get_value("settings", "swipe", swipe)
 		show_fps = file.get_value("settings", "show_fps", show_fps)
@@ -35,6 +37,7 @@ static func save() -> void:
 		return
 	var file := ConfigFile.new()
 	file.set_value("settings", "volume", volume)
+	file.set_value("settings", "music", music)
 	file.set_value("settings", "vibration", vibration)
 	file.set_value("settings", "swipe", swipe)
 	file.set_value("settings", "show_fps", show_fps)
@@ -45,8 +48,11 @@ static func save() -> void:
 
 
 static func apply() -> void:
-	AudioServer.set_bus_mute(0, volume <= 0.0)
-	AudioServer.set_bus_volume_db(0, linear_to_db(maxf(volume, 0.001)))
+	Sound.ensure_buses()
+	for pair: Array in [["Sfx", volume], ["Music", music]]:
+		var bus := AudioServer.get_bus_index(pair[0])
+		AudioServer.set_bus_mute(bus, pair[1] <= 0.0)
+		AudioServer.set_bus_volume_db(bus, linear_to_db(maxf(pair[1], 0.001)))
 
 
 ## Pays from the saved coins. False (and nothing paid) if there are too few.

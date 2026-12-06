@@ -339,6 +339,7 @@ func _test_track_types() -> void:
 	_check(high_lanes.size() == 3, "high route in every lane")
 
 	_test_gap()
+	_test_village()
 	_check(Updater.is_newer("v0.6.10", "0.6.9") and not Updater.is_newer("v0.6.8", "0.6.8")
 		and not Updater.is_newer("v0.5.20", "0.6.1") and Updater.is_newer("v1.0", "0.9.9"),
 		"update check compares versions as numbers")
@@ -563,12 +564,24 @@ func _test_gate(enter: bool) -> void:
 	_check(cleared, "no obstacles on the gate road, or where you come back")
 	var was_dark := false
 	var visible_all_along := true
+	var room_time := 0.0
+	var side_view := false
+	var track_hidden := true
+	var track_s := -1.0
 	while not gate.used or game.in_room():
 		if not game.in_room() and game.player.lane != lane and not game.player.is_changing_lane():
 			game.player.try_action("left" if lane < game.player.lane else "right")
 		game.step(DT)
 		visible_all_along = visible_all_along and (gate.used or gate.node.visible)
 		was_dark = was_dark or game.in_room()
+		if game._room != null:
+			room_time += DT
+			if track_s < 0.0:
+				track_s = game.run.distance
+			track_hidden = track_hidden and not game.track.visible and game.run.distance == track_s
+			# Looking straight at the road from the side: along -x of the village.
+			var look: Vector3 = -game.camera.global_transform.basis.z
+			side_view = side_view or look.dot(game._room.global_transform.basis.x) < -0.98
 	_check(visible_all_along, "the gate is in sight all along its road")
 	if enter:
 		var slow: float = game.run.speed() / game.run.base_speed()
@@ -576,12 +589,45 @@ func _test_gate(enter: bool) -> void:
 			"through the gate: 2D room, then %.0f%% speed" % (slow * 100.0))
 		_check(game.player.lane == 0 and absf(game.player.lateral) < 0.01,
 			"back from the room in the middle lane (lane %d)" % game.player.lane)
+		_check(room_time > game.tuning.village_min - 1.0 and room_time < game.tuning.village_max + 3.0,
+			"the village takes %.0f s" % room_time)
+		_check(side_view and track_hidden and game.run.extra_distance > 100.0 and game.track.visible,
+			"the camera swings round to the side in the village; the track waits, hidden (%.0f m run there)" % game.run.extra_distance)
 		for i in int(60 * 3.1):
 			game.step(DT)
 		_check(is_equal_approx(game.run.speed(), game.run.base_speed()), "back to full speed after 3 s")
 	else:
 		_check(not was_dark and game.run.gates_entered == 0, "the other lane skips the gate")
 	game.free()
+
+
+## A bot that jumps and slides at the right moment gets through the
+## village without a hit, and picks up coins on the way.
+func _test_village() -> void:
+	for attempt in 3:
+		var game: Node = _new_game("straight")
+		for i in 60:
+			game.step(DT)
+		game._room_phase = "fade_in"
+		game._room_t = 0.0
+		var hits := 0
+		var troll := false
+		while game.in_room() and not game.run.over:
+			var room: Village = game._room
+			if room != null and game.player.jump_time < 0.0 and game.player.slide_left <= 0.0:
+				var d: float = game._room_d
+				var lead: float = game._room_speed * 0.3
+				for o in room.obstacles:
+					if o.d - d > 0.0 and o.d - d < lead + o.depth * 0.5:
+						game.player.try_action("slide" if o.y_min > 0.5 else "jump")
+				for g in room.gaps:
+					if g.x - d > 0.0 and g.x - d < lead * 0.6:
+						game.player.try_action("jump")
+			game.step(DT)
+			troll = troll or game.run.troll_left > 0.0
+		_check(not game.run.over and not troll and game.run.coins > 10,
+			"a careful runner gets through the village untouched (%d coins)" % game.run.coins)
+		game.free()
 
 
 ## Waits in the side street, comes out, and is in its lane in good time.

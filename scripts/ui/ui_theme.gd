@@ -127,5 +127,6 @@ static func button(text: String, action: Callable, primary := false) -> Button:
 		for state in ["font_color", "font_hover_color", "font_pressed_color", "font_focus_color"]:
 			b.add_theme_color_override(state, Color(0.15, 0.1, 0.05))
 		b.add_theme_font_size_override("font_size", 40)
+	b.pressed.connect(func() -> void: Sound.play("click"))
 	b.pressed.connect(action)
 	return b

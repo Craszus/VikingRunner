@@ -136,6 +136,11 @@ func show_settings(back: Callable) -> void:
 		func(v: float) -> void:
 			Settings.volume = v
 			Settings.apply())
+	_slider("Musikk", 0.0, 1.0, 0.05, Settings.music,
+		func(v: float) -> String: return "%d %%" % roundi(v * 100.0),
+		func(v: float) -> void:
+			Settings.music = v
+			Settings.apply())
 	_slider("Sveip", 0.5, 1.5, 0.1, Settings.swipe,
 		func(v: float) -> String: return "kort" if v < 0.8 else ("lang" if v > 1.2 else "normal"),
 		func(v: float) -> void: Settings.swipe = v)

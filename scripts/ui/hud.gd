@@ -96,7 +96,7 @@ func _ready() -> void:
 
 ## running: false on the menus, which hides the pause button and warning.
 func refresh(run: RunState, running := true) -> void:
-	_distance.text = "%d m" % run.distance
+	_distance.text = "%d m" % run.total_distance()
 	_coins.text = str(run.coins)
 	_warning.visible = running and run.troll_left > 0.0 and not run.over
 	_pause.visible = running and not run.over
@@ -116,4 +116,3 @@ func show_countdown(left: float) -> void:
 func show_room(darkness: float) -> void:
 	_fade.visible = darkness > 0.0
 	_fade.color.a = darkness
-	_room.visible = darkness >= 1.0
