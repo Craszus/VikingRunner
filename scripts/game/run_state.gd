@@ -28,8 +28,7 @@ func _init(game_tuning: GameTuning) -> void:
 func base_speed() -> float:
 	if locked_speed >= 0.0:
 		return locked_speed
-	var steps := floorf(time / tuning.speed_step_interval)
-	return minf(tuning.start_speed + steps * tuning.speed_step, tuning.max_speed)
+	return tuning.speed_at(time)
 
 
 func speed() -> float:

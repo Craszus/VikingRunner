@@ -3,7 +3,8 @@ extends RefCounted
 ## Decides how hard the layout at a given run time may be.
 ## Warm-up (difficulty 1), then repeating segments:
 ## read (<= 2) -> pressure (up to the current max) -> breather (coins only).
-## The max rises by 1 every difficulty_step_time, capped at 5.
+## The max follows the speed: +1 each time the speed has come
+## difficulty_speed_step of the way to max_speed, capped at 5.
 
 var tuning: GameTuning
 var forced := 0 ## debug: 1-5 always uses that difficulty
@@ -33,7 +34,7 @@ func phase_at(time: float) -> String:
 
 
 func max_at(time: float) -> int:
-	return mini(5, 1 + int(time / tuning.difficulty_step_time))
+	return clampi(1 + int(tuning.speed_share(time) / tuning.difficulty_speed_step + 0.001), 1, 5)
 
 
 ## Lowest and highest difficulty allowed. x = 0 means no obstacles (breather).

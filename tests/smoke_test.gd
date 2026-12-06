@@ -528,6 +528,15 @@ func _test_director() -> void:
 		t += 1.0
 	_check(phases.has("breather") and d.max_at(600.0) == 5 and d.max_at(2000.0) == 5,
 		"breathers come, max difficulty reaches and stays at 5")
+	var tu: GameTuning = d.tuning
+	_check(absf(tu.speed_at(60.0) - 14.7) < 0.3 and absf(tu.speed_at(180.0) - 20.7) < 0.3
+		and tu.speed_at(3000.0) <= tu.max_speed and tu.speed_at(3000.0) > tu.max_speed - 0.1,
+		"speed rises fast and levels out (%.1f, %.1f m/s at 1 and 3 min)" % [tu.speed_at(60.0), tu.speed_at(180.0)])
+	var rising := true
+	for s in range(0, 900, 10):
+		rising = rising and d.max_at(s + 10.0) >= d.max_at(s) and tu.speed_at(s + 10.0) > tu.speed_at(s)
+	_check(rising and d.max_at(60.0) == 2 and d.max_at(180.0) == 3 and d.max_at(360.0) == 5,
+		"difficulty climbs with the speed (2 at 1 min, 3 at 3 min, 5 at 6 min)")
 
 
 ## The gate stands on its own road off an outer lane. Taking that road: dark

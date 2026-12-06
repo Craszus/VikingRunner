@@ -4,9 +4,20 @@ extends Resource
 
 @export_group("Speed")
 @export var start_speed := 10.0 ## m/s
-@export var speed_step := 0.15 ## m/s added every speed_step_interval
-@export var speed_step_interval := 10.0 ## s
 @export var max_speed := 28.0 ## m/s
+## s: the speed rises fast at first and levels out towards max_speed; after
+## this long it has come 63% of the way (200: ~15 m/s at 1 min, ~20 at 3, ~24 at 5).
+@export var speed_curve_time := 200.0
+
+## Normal speed at `time` s into the run (no hits, no slow-downs).
+func speed_at(time: float) -> float:
+	return start_speed + (max_speed - start_speed) * (1.0 - exp(-time / speed_curve_time))
+
+
+## How far the speed has come from start_speed to max_speed, 0 to 1.
+func speed_share(time: float) -> float:
+	return (speed_at(time) - start_speed) / (max_speed - start_speed)
+
 
 @export_group("Movement")
 @export var lane_width := 2.5
@@ -57,7 +68,9 @@ extends Resource
 @export var pressure_min := 35.0 ## s
 @export var pressure_max := 60.0 ## s
 @export var breather_time := 6.0 ## s, coins only
-@export var difficulty_step_time := 60.0 ## max difficulty +1 this often, up to 5
+## Difficulty follows the speed: the max goes up by 1 each time the speed has
+## come this share of the way from start_speed to max_speed (0.2: 5 at 80%).
+@export var difficulty_speed_step := 0.2
 
 @export_group("Gate")
 @export var gate_first := 180.0 ## s into the run

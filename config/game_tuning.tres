@@ -5,8 +5,7 @@
 [resource]
 script = ExtResource("1")
 start_speed = 10.0
-speed_step = 0.15
-speed_step_interval = 10.0
+speed_curve_time = 200.0
 max_speed = 28.0
 lane_width = 2.5
 lane_change_time = 0.15
@@ -44,7 +43,7 @@ read_time = 15.0
 pressure_min = 35.0
 pressure_max = 60.0
 breather_time = 6.0
-difficulty_step_time = 60.0
+difficulty_speed_step = 0.2
 gate_first = 180.0
 gate_interval_min = 180.0
 gate_interval_max = 300.0
