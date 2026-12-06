@@ -113,6 +113,7 @@ func _run() -> void:
 	_test_director()
 	_test_gate(true)
 	_test_gate(false)
+	_test_middle_high_route()
 	_test_side_entry("cart")
 	_test_side_entry("barrel")
 	print("FAILED: %d" % _failed if _failed else "ALL PASSED")
@@ -541,6 +542,31 @@ var _seed := 0
 
 
 ## Every game in the test gets its own fixed seed, so a failure can be repeated.
+## A high route in the middle lane walls the outer lanes off from each other,
+## so nothing beside it may need a lane change (no crates or wall carts).
+func _test_middle_high_route() -> void:
+	var game: Node = _new_game("split")
+	game.run.invincible = true
+	var splits := 0
+	var bad: Array[String] = []
+	var seen := {}
+	for i in 60 * 120:
+		game.step(DT)
+		for chunk: Chunk in game.track.chunks:
+			var key := "%d" % chunk.start_s
+			if chunk.kind != "split" or chunk.high_lane != 0 or seen.has(key):
+				continue
+			seen[key] = true
+			splits += 1
+			for o in chunk.obstacles:
+				var offset: float = o.s - chunk.start_s
+				if ["crates", "wall_cart"].has(o.kind) and offset > Chunk.HIGH_FROM - 4.0 and offset < Chunk.HIGH_TO + 2.0:
+					bad.append("%s@%.0f" % [o.kind, offset])
+	_check(splits > 0 and bad.is_empty(),
+		"beside a middle high route only jump, slide or climb obstacles (%d routes, %s)" % [splits, bad])
+	game.free()
+
+
 func _new_game(kind := "", obstacle := "") -> Node:
 	_seed += 1
 	seed(_seed * 7919 + int(OS.get_environment("TEST_SEED")))

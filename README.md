@@ -16,7 +16,7 @@ Hindrene kommer fra håndlagde mønstre i `config/chunk_layouts/*.tres` (3–6 p
 
 2D-port (cyan) til landsbyen: første etter ca. 3 min, så hvert 3.–5. min. En ytterfil svinger av som en egen vei (skilt «LANDSBY» der den tar av, mynter langs den, hus rundt porten). Vil du dit, må du være i den filen før veiene skilles; ellers fortsetter du på hovedveien. Gjennom porten = svart skjerm «2D-ROM – 20–40 s» i 2 s, så videre i midtfilen i 60 % fart opp til full over 3 s. (Fase 2: «2D» betyr at kameraet går over til sidevisning; modellene er fortsatt 3D, plassert så de leses som 2D.)
 
-Spillet kan holdes både liggende og stående. Stående viser kameraet hele veibredden, litt høyere og nærmere, med bildet forskjøvet ned så veien foran fyller skjermen.
+Spillet kan holdes både liggende og stående. Stående står kameraet tett bak og over spilleren og ser nedover, så spilleren er stor og du ser kortere fram. Når den hevede ruta går i midtfilen, er ytterfilene adskilt, så der står bare hindre du kan hoppe over, skli under eller klatre på. Veien du ikke tok, krysser bare over når din vei går ned under den, så den aldri sperrer kameraet.
 
 Debugpanel (F1 / tre fingre): FPS, draw calls, udødelig, lås fart, tving banetype/hinder/vanskelighet, «Port nå», frø-felt (samme frø = samme bane). Valgene beholdes ved restart.
 

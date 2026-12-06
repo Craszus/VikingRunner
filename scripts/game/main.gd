@@ -23,10 +23,11 @@ var _camera_frame := Transform3D.IDENTITY
 var _troll_distance := 12.0
 var _troll_lateral := 0.0
 var _troll_swing := 0.0 ## sideways speed of the troll, m/s
-const PORTRAIT_FOV := 75.0 ## horizontal, when held upright
-const PORTRAIT_UP := 3.0 ## m higher camera when held upright
-const PORTRAIT_BACK := -1.5 ## m: closer, so the camera looks down on the road
-const PORTRAIT_SHIFT := 0.3 ## share of half the screen height the view is shifted down
+const PORTRAIT_FOV := 70.0 ## horizontal, when held upright
+const PORTRAIT_UP := 1.5 ## m higher camera when held upright
+const PORTRAIT_BACK := -2.5 ## m: much closer, so the player is big and the road ahead short
+const PORTRAIT_LOOK_AHEAD := 3.0 ## m, instead of camera_look_ahead
+const PORTRAIT_SHIFT := 0.2 ## share of half the screen height the view is shifted down
 const TROLL_STIFFNESS := 40.0 ## about 1 Hz, so it lags a lane change by ~0.3 s
 const TROLL_DAMPING := 8.0 ## a little under critical: one small overshoot
 var _camera_lift := 0.0 ## smoothed height of the surface under the player
@@ -253,7 +254,7 @@ func _place(delta: float) -> void:
 	camera.position = _camera_frame * Vector3(
 		side, up + _camera_lift + maxf(rise_back, 0.0), back)
 	camera.look_at(_camera_frame * Vector3(
-		side, 0.8 + _camera_lift + rise_ahead * 0.5, -tuning.camera_look_ahead))
+		side, 0.8 + _camera_lift + rise_ahead * 0.5, -(PORTRAIT_LOOK_AHEAD if portrait else tuning.camera_look_ahead)))
 
 	var target := 2.8 if run.troll_left > 0.0 or run.over else 12.0
 	_troll_distance = move_toward(_troll_distance, target, delta * 14.0)

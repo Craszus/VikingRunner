@@ -389,7 +389,10 @@ func _time_at(s: float, speed: float) -> float:
 
 ## Risk and reward: one branch is harder and has the coins.
 func _fill_fork(chunk: Chunk, gap: float, speed: float) -> void:
-	chunk.set_ramp(Chunk.KINDS[_plan[0]].rise, rng.randf() < 0.5)
+	# The road not taken crosses over only when ours ramps down under it:
+	# over a road that climbs it would be right in front of the camera.
+	var rise: float = Chunk.KINDS[_plan[0]].rise
+	chunk.set_ramp(rise, rise < 0.0 and rng.randf() < 0.5)
 	var rich := -1 if rng.randf() < 0.5 else 1
 	var time := _time_at(chunk.start_s, speed)
 	# The shared stem: single jump or slide obstacles, so no lane (and no
@@ -584,6 +587,12 @@ func _cell_kind(ch: String, chunk: Chunk, offset: float, lane: int) -> String:
 	var kinds: Array = ChunkLayout.CELLS[ch].duplicate()
 	if not can_roll:
 		kinds.erase("rolling")
+	# A high route in the middle lane walls the outer lanes off from each
+	# other: nothing there may need a lane change, or a lane is a dead end.
+	if chunk.kind == "split" and chunk.high_lane == 0 			and offset > Chunk.HIGH_FROM - 4.0 and offset < Chunk.HIGH_TO + 2.0:
+		kinds = kinds.filter(func(k: String) -> bool: return not ["crates", "wall_cart"].has(k))
+		if kinds.is_empty():
+			kinds = ["barrel", "hurdle", "rope", "cart"]
 	if kinds.is_empty():
 		return "barrel"
 	return kinds[rng.randi_range(0, kinds.size() - 1)]
