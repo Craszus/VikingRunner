@@ -106,9 +106,8 @@ func _ready() -> void:
 	_room.visible = false
 	_root.add_child(_room)
 
-	_hint.set_anchors_and_offsets_preset(Control.PRESET_CENTER_BOTTOM, Control.PRESET_MODE_MINSIZE, 330)
+	_hint.set_anchors_and_offsets_preset(Control.PRESET_CENTER_TOP, Control.PRESET_MODE_MINSIZE, 150)
 	_hint.grow_horizontal = Control.GROW_DIRECTION_BOTH
-	_hint.grow_vertical = Control.GROW_DIRECTION_BEGIN
 	_hint.horizontal_alignment = HORIZONTAL_ALIGNMENT_CENTER
 	_hint.add_theme_font_size_override("font_size", 28)
 	_hint.add_theme_constant_override("outline_size", 12)

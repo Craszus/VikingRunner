@@ -1,8 +1,8 @@
 class_name Shapes
 ## Primitive meshes with flat colours. Meshes and materials are cached and shared.
 
-const GROUND := Color(0.45, 0.45, 0.47)
-const LINE := Color(0.7, 0.7, 0.72)
+const GROUND := Color(0.6, 0.42, 0.25)
+const LINE := Color(0.36, 0.24, 0.14)
 const JUMP := Color(1.0, 0.55, 0.05)
 const SLIDE := Color(0.55, 0.2, 0.8)
 const BLOCK := Color(0.85, 0.12, 0.1)
@@ -24,10 +24,17 @@ static var _coin_pool: Array[MeshInstance3D] = []
 
 static func material(color: Color) -> StandardMaterial3D:
 	if not _materials.has(color):
+		# Cartoon shading: a hard edge between light and shadow, no shine,
+		# and a soft rim on the edges (the shadow colour comes from the
+		# cool ambient light, the lit side from the warm sun).
 		var m := StandardMaterial3D.new()
 		m.albedo_color = color
 		m.roughness = 1.0
-		m.metallic_specular = 0.1
+		m.diffuse_mode = BaseMaterial3D.DIFFUSE_TOON
+		m.specular_mode = BaseMaterial3D.SPECULAR_DISABLED
+		m.rim_enabled = true
+		m.rim = 0.35
+		m.rim_tint = 0.6
 		_materials[color] = m
 	return _materials[color]
 

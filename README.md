@@ -28,6 +28,8 @@ Variasjon: kolonnene i hvert mønster stokkes hver gang, så hindrene havner i a
 
 Fylde: før og gjennom sammenslåing kommer hopp-/skli-hindre i midtfilen, svinger er tomme bare 0,5 s i starten, og porter har 1,5 s tom vei på hver side. Under 5 % av løpet har ingenting de neste 2 sekundene (før: 16 %). Trollet følger filbytter på en myk fjær: det henger etter, svinger litt forbi og lener seg. Ytelse: bokser med varierende størrelse (hus, stolper, ramper, veistriper) deler én mesh, mynter gjenbrukes, og innholdet i nye bitene legges inn 12 noder per tick.
 
+Grafikk (første steg mot referansebildene, plan i `docs/art_pipeline.md`): tegneserieskygge (hard overgang mellom lys og skygge, ingen glans, kantlys), himmel fra fersken til lyseblått, lav varm sol, kjølig fiolett omgivelseslys, dis langt borte og fargejustering mot gyllen tone. Rundt løpet ligger en fjord langt nede med klipper og furuer, blå fjell og snøtopper i horisonten. Veien er lagt med planker på tvers. Hindrene er laget i Blender (`tools/blender/make_props.py`, kjøres med `blender -b --python tools/blender/make_props.py`): tønne, stokk, gjerde, banner mellom to stolper å skli under, kassestabel med tønne, høyvogn med plankerampe, vogn med plankevegg og høyvogn på tvers. De har nøyaktig samme mål som før og en mørk kontur. Modellene ligger i `models/props`, plankene i `textures/road_planks.png`.
+
 ## Oppdatering
 Spillet sjekker GitHub ved oppstart (siste release). Finnes det en nyere versjon, dukker knappen «Ny versjon … – oppdater» opp nederst ved start av et løp og når løpet er over. Trykk på den, så lastes den nye versjonen ned inne i spillet (med en grønn fremdriftslinje over knappen), og Androids installasjon åpnes av seg selv: ett trykk på «Installer», så er den lagt over den gamle (data beholdes). Første gang ber Android deg tillate at Viking Runner installerer apper. På Windows åpnes nedlastingssiden i stedet. Versjonen som kjører, står nederst til venstre. Ved ny versjon bumpes `config/version` i `project.godot` sammen med `version/code` og `version/name` i `export_presets.cfg`.
 
@@ -38,4 +40,4 @@ Windows: `godot --headless --path . --export-release Windows build/VikingRunner.
 ## Gjenstår
 - Fps-test på en mellomklasse Android-telefon
 - Bevegelige plattformer i 2D-banene
-- Grafikk etter referansebildene (plan i `docs/art_pipeline.md`): toon-shader, konturer, lys og tåke, modeller fra Blender og ComfyUI
+- Grafikk etter referansebildene (plan i `docs/art_pipeline.md`): vikingen, trollet og fiendene fra ComfyUI, broer med stolper og rekkverk, hus

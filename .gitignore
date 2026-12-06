@@ -1,3 +1,4 @@
 .godot/
 *.tmp
 /build/
+/art/generated/

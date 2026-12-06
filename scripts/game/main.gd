@@ -35,6 +35,7 @@ var pad := TouchPad.new()
 var _env: Environment
 var _sun: DirectionalLight3D
 var _env_saved := {}
+var scenery := Scenery.new()
 var _room_runes_found := 0 ## runes in this visit, for the summary at the way out
 var _camera_frame := Transform3D.IDENTITY
 var _troll_distance := 12.0
@@ -75,7 +76,9 @@ func _ready() -> void:
 	warning_sound.bus = "Sfx"
 	add_child(warning_sound)
 	camera.fov = 65.0
-	camera.far = 300.0
+	camera.far = 700.0
+	add_child(scenery)
+	scenery.build(seed_value)
 	input.buffer_time = tuning.input_buffer
 	player.cross = _cross_fork
 	if DisplayServer.get_name() != "headless":
@@ -142,6 +145,10 @@ func _warm_up_shaders() -> void:
 		two.material_override = Shapes.two_sided(color)
 		warm.add_child(two)
 		warm.add_child(Shapes.box(Vector3.ONE, color))
+	for both: bool in [false, true]:
+		var road := Shapes.box(Vector3.ONE, Shapes.GROUND)
+		road.material_override = Props.road(both)
+		warm.add_child(road)
 	warm.add_child(Shapes.cylinder(0.3, 0.08, Shapes.COIN))
 	var label := Label3D.new()
 	label.text = "LANGHUSET"
@@ -531,24 +538,29 @@ func _place_room(delta: float) -> void:
 ## The section's sky and light, and back to the runner's afterwards.
 func _apply_theme(look: Dictionary) -> void:
 	_env_saved = {"sky": _env.background_color, "ambient": _env.ambient_light_color,
-		"energy": _env.ambient_light_energy, "sun": _sun.light_energy, "fog": _env.fog_enabled}
+		"energy": _env.ambient_light_energy, "sun": _sun.light_energy, "fog": _env.fog_enabled,
+		"mode": _env.background_mode, "fog_color": _env.fog_light_color}
+	_env.background_mode = Environment.BG_COLOR
 	_env.background_color = look.sky
 	_env.fog_light_color = look.sky
 	_env.ambient_light_color = look.ambient
 	_env.ambient_light_energy = look.ambient_energy
 	_env.fog_enabled = false
 	_sun.light_energy = look.sun
+	scenery.visible = false
 
 
 func _restore_theme() -> void:
 	if _env_saved.is_empty():
 		return
+	_env.background_mode = _env_saved.mode
 	_env.background_color = _env_saved.sky
-	_env.fog_light_color = _env_saved.sky
+	_env.fog_light_color = _env_saved.fog_color
 	_env.ambient_light_color = _env_saved.ambient
 	_env.ambient_light_energy = _env_saved.energy
 	_env.fog_enabled = _env_saved.fog
 	_sun.light_energy = _env_saved.sun
+	scenery.visible = true
 
 
 func _shift_origin() -> void:
@@ -568,6 +580,7 @@ func _place(delta: float) -> void:
 	_camera_frame.basis = _camera_frame.basis.slerp(frame.basis, weight).orthonormalized()
 	# Position stays locked to the player; only rotation and lane offset lag.
 	_camera_frame.origin = frame.origin
+	scenery.follow(frame.origin)
 	var t := _fit_camera(delta)
 	# Lane changes are followed only partly; on a lane that runs further out
 	# (side lane, village road) the camera centres on it, or it leaves the picture.
@@ -672,23 +685,48 @@ func _apply_view(t: float) -> void:
 
 
 func _build_environment() -> void:
+	# Golden hour by a fjord (docs/references): a peach horizon under a pale
+	# blue sky, a low warm sun, cool lilac shadows and soft mist far off.
 	var env := Environment.new()
 	_env = env
-	env.background_mode = Environment.BG_COLOR
+	var sky_material := ProceduralSkyMaterial.new()
+	sky_material.sky_top_color = Color(0.36, 0.55, 0.8)
+	sky_material.sky_horizon_color = Color(0.93, 0.74, 0.58)
+	sky_material.energy_multiplier = 0.85
+	sky_material.sky_curve = 0.12
+	sky_material.ground_horizon_color = Color(0.9, 0.8, 0.7)
+	sky_material.ground_bottom_color = Color(0.45, 0.5, 0.6)
+	sky_material.sun_angle_max = 25.0
+	sky_material.sun_curve = 0.1
+	var sky := Sky.new()
+	sky.sky_material = sky_material
+	env.sky = sky
+	env.background_mode = Environment.BG_SKY
 	env.background_color = Color(0.62, 0.75, 0.85)
 	env.ambient_light_source = Environment.AMBIENT_SOURCE_COLOR
-	env.ambient_light_color = Color.WHITE
-	env.ambient_light_energy = 0.55
+	env.ambient_light_color = Color(0.58, 0.58, 0.82)
+	env.ambient_light_energy = 0.6
 	env.fog_enabled = true
 	env.fog_mode = Environment.FOG_MODE_DEPTH
-	env.fog_light_color = env.background_color
-	env.fog_depth_begin = 90.0
-	env.fog_depth_end = 220.0
+	env.fog_light_color = Color(0.88, 0.76, 0.66)
+	env.fog_depth_begin = 70.0
+	env.fog_depth_end = 260.0
+	env.fog_depth_curve = 1.6
+	env.tonemap_mode = Environment.TONE_MAPPER_FILMIC
+	env.tonemap_exposure = 0.95
+	env.adjustment_enabled = true
+	env.adjustment_saturation = 1.12
+	env.adjustment_contrast = 1.05
+	env.glow_enabled = true
+	env.glow_intensity = 0.6
+	env.glow_bloom = 0.05
+	env.glow_hdr_threshold = 0.9
 	var world := WorldEnvironment.new()
 	world.environment = env
 	add_child(world)
 	var sun := DirectionalLight3D.new()
 	_sun = sun
-	sun.rotation_degrees = Vector3(-55.0, 35.0, 0.0)
-	sun.light_energy = 0.7
+	sun.rotation_degrees = Vector3(-28.0, 150.0, 0.0)
+	sun.light_color = Color(1.0, 0.84, 0.62)
+	sun.light_energy = 1.05
 	add_child(sun)

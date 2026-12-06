@@ -1,0 +1,79 @@
+class_name Props
+## Obstacle models made in Blender (tools/blender/make_props.py), drawn with the
+## game's toon material and a dark inverted-hull outline. Each model has one
+## mesh, shared by every copy.
+
+const OUTLINE := Color(0.18, 0.1, 0.06)
+const OUTLINE_WIDTH := 0.025
+
+static var _meshes := {}
+static var _materials := {}
+static var _outline: StandardMaterial3D
+
+
+## A copy of models/props/<name>.glb; null if it is missing.
+static func model(name: String) -> MeshInstance3D:
+	if not _meshes.has(name):
+		_meshes[name] = _load(name)
+	var mesh: Mesh = _meshes[name]
+	if mesh == null:
+		return null
+	var node := MeshInstance3D.new()
+	node.mesh = mesh
+	return node
+
+
+static func _load(name: String) -> Mesh:
+	var path := "res://models/props/%s.glb" % name
+	if not ResourceLoader.exists(path):
+		return null
+	var scene: Node = (load(path) as PackedScene).instantiate()
+	var found: MeshInstance3D = scene.find_children("*", "MeshInstance3D", true, false)[0]
+	var source := found.mesh
+	# Rebuild with the toon materials, matched on the colours from Blender.
+	var mesh := ArrayMesh.new()
+	for i in source.get_surface_count():
+		mesh.add_surface_from_arrays(Mesh.PRIMITIVE_TRIANGLES, source.surface_get_arrays(i))
+		var colour := Color.WHITE
+		var original := source.surface_get_material(i) as BaseMaterial3D
+		if original != null:
+			colour = original.albedo_color
+		mesh.surface_set_material(i, material(colour))
+	scene.free()
+	return mesh
+
+
+## Toon material with the outline drawn behind it.
+static func material(colour: Color) -> StandardMaterial3D:
+	if not _materials.has(colour):
+		var m: StandardMaterial3D = Shapes.material(colour).duplicate()
+		m.next_pass = _outline_material()
+		_materials[colour] = m
+	return _materials[colour]
+
+
+static func _outline_material() -> StandardMaterial3D:
+	if _outline == null:
+		_outline = StandardMaterial3D.new()
+		_outline.shading_mode = BaseMaterial3D.SHADING_MODE_UNSHADED
+		_outline.albedo_color = OUTLINE
+		_outline.cull_mode = BaseMaterial3D.CULL_FRONT
+		_outline.grow = true
+		_outline.grow_amount = OUTLINE_WIDTH
+	return _outline
+
+
+static var _road: Array[StandardMaterial3D] = []
+
+## Planks across the road (textures/road_planks.png covers 3 m by 2 m).
+static func road(two_sided: bool) -> StandardMaterial3D:
+	if _road.is_empty():
+		for both: bool in [false, true]:
+			var m: StandardMaterial3D = Shapes.material(Color.WHITE).duplicate()
+			m.albedo_texture = load("res://textures/road_planks.png")
+			m.texture_filter = BaseMaterial3D.TEXTURE_FILTER_LINEAR_WITH_MIPMAPS_ANISOTROPIC
+			m.rim_enabled = false
+			if both:
+				m.cull_mode = BaseMaterial3D.CULL_DISABLED
+			_road.append(m)
+	return _road[1 if two_sided else 0]

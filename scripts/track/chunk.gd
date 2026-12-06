@@ -618,13 +618,22 @@ func _add_strip(center_x: Callable, width: Callable, y: float, color: Color,
 		var ar := a * Vector3(ca + wa * 0.5, ya, 0.0)
 		var bl := b * Vector3(cb - wb * 0.5, yb, 0.0)
 		var br := b * Vector3(cb + wb * 0.5, yb, 0.0)
+		# Planks: the texture covers 3 m across and 2 m along the road.
+		var ua := (ca - wa * 0.5) / 3.0 + 0.5
+		var ub := (cb - wb * 0.5) / 3.0 + 0.5
+		var uvs := [Vector2(ua, oa * 0.5), Vector2(ub, ob * 0.5), Vector2(ub + wb / 3.0, ob * 0.5),
+			Vector2(ua, oa * 0.5), Vector2(ub + wb / 3.0, ob * 0.5), Vector2(ua + wa / 3.0, oa * 0.5)]
 		# Clockwise seen from above = front face in Godot.
-		for v: Vector3 in [al, bl, br, al, br, ar]:
-			st.add_vertex(v)
+		var corners: Array[Vector3] = [al, bl, br, al, br, ar]
+		for k in 6:
+			st.set_uv(uvs[k])
+			st.add_vertex(corners[k])
 	var node := MeshInstance3D.new()
 	node.mesh = st.commit()
 	# Raised road is seen from below and the side too.
 	node.material_override = Shapes.two_sided(color) if lift.is_valid() else Shapes.material(color)
+	if color == Shapes.GROUND:
+		node.material_override = Props.road(lift.is_valid())
 	if parent == _content:
 		_attach(node)
 	else:

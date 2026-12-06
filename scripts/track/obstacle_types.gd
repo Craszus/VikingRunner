@@ -38,8 +38,33 @@ static func cart_surface(d: float) -> float:
 	return CART_HEIGHT
 
 
+## Blender models (Props) for the obstacles; the boxes below stay as fallback.
+const MODELS := {"barrel": "barrel", "hurdle": "fence", "rope": "banner", "crates": "crates",
+	"cart": "cart", "wall_cart": "wall_cart", "wagon": "wagon"}
+
+
 static func build(kind: String) -> Node3D:
 	var root := Node3D.new()
+	var model: MeshInstance3D = null
+	if MODELS.has(kind):
+		model = Props.model(MODELS[kind])
+		if model != null:
+			if kind == "barrel":
+				model.position.y = 0.45
+			root.add_child(model)
+			return root
+	elif kind == "barrel_lying" or kind == "rolling":
+		model = Props.model("barrel" if kind == "barrel_lying" else "log")
+		if model != null:
+			var turner := Node3D.new()
+			turner.position.y = ROLL_RADIUS
+			root.add_child(turner)
+			if kind == "barrel_lying":
+				model.rotation.x = PI / 2.0
+			else:
+				model.rotation.z = PI / 2.0
+			turner.add_child(model)
+			return root
 	match kind:
 		"gate":
 			# Glowing cyan frame with a see-through panel, 2.4 m wide.
