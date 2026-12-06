@@ -15,6 +15,9 @@ var _warning := PanelContainer.new()
 var _fade := ColorRect.new()
 var _room := Label.new()
 var _countdown := Label.new()
+var _platform := HBoxContainer.new() ## hearts and runes in the 2D sections
+var _hearts: Array[TextureRect] = []
+var _runes := Label.new()
 
 
 func _ready() -> void:
@@ -43,6 +46,23 @@ func _ready() -> void:
 	_coins.add_theme_color_override("font_color", UiTheme.GOLD)
 	coin_row.add_child(_coins)
 	column.add_child(coin_row)
+	_platform.add_theme_constant_override("separation", 6)
+	_platform.visible = false
+	for i in 5:
+		var heart := TextureRect.new()
+		heart.texture = UiTheme._dot(Color(0.9, 0.2, 0.18), 30)
+		heart.stretch_mode = TextureRect.STRETCH_KEEP_CENTERED
+		_platform.add_child(heart)
+		_hearts.append(heart)
+	var rune := TextureRect.new()
+	rune.texture = UiTheme._dot(Color(0.35, 0.95, 1.0), 30)
+	rune.stretch_mode = TextureRect.STRETCH_KEEP_CENTERED
+	rune.custom_minimum_size.x = 44
+	_platform.add_child(rune)
+	_runes.add_theme_font_size_override("font_size", 32)
+	_runes.add_theme_color_override("font_color", Color(0.35, 0.95, 1.0))
+	_platform.add_child(_runes)
+	column.add_child(_platform)
 
 	_pause.text = "II"
 	_pause.custom_minimum_size = Vector2(84, 84)
@@ -75,7 +95,8 @@ func _ready() -> void:
 	_fade.mouse_filter = Control.MOUSE_FILTER_IGNORE
 	_fade.visible = false
 	_root.add_child(_fade)
-	_room.text = "2D-ROM – 20–40 s"
+	_room.text = ""
+	_room.add_theme_constant_override("outline_size", 16)
 	_room.set_anchors_and_offsets_preset(Control.PRESET_CENTER)
 	_room.grow_horizontal = Control.GROW_DIRECTION_BOTH
 	_room.grow_vertical = Control.GROW_DIRECTION_BOTH
@@ -112,7 +133,27 @@ func show_countdown(left: float) -> void:
 	_countdown.text = str(ceili(left))
 
 
-## The placeholder 2D room: black screen with its name while fully faded.
+## The fade into and out of a 2D section.
 func show_room(darkness: float) -> void:
 	_fade.visible = darkness > 0.0
 	_fade.color.a = darkness
+
+
+## Hearts left and runes found in a 2D section; hearts < 0 hides them.
+func show_platform(hearts: int, max_hearts: int, runes: int, rune_total: int) -> void:
+	_platform.visible = hearts >= 0
+	for i in _hearts.size():
+		_hearts[i].visible = i < max_hearts
+		_hearts[i].modulate = Color.WHITE if i < hearts else Color(0.3, 0.3, 0.3, 0.6)
+	_runes.text = "%d/%d" % [runes, rune_total]
+
+
+## The name of a 2D section, shown big for a moment as you enter it.
+func show_title(text: String) -> void:
+	_room.text = text
+	_room.visible = true
+	_room.modulate.a = 1.0
+	var tween := create_tween()
+	tween.tween_interval(1.4)
+	tween.tween_property(_room, "modulate:a", 0.0, 0.6)
+	tween.tween_callback(func() -> void: _room.visible = false)

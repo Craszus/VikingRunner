@@ -24,12 +24,17 @@ var warnings := 0
 var seed_value := 0
 var gate_times: Array[float] = [] ## run time at every gate reached, taken or not
 var next_gate_in := INF ## seconds, for the debug panel
-var _room_phase := "" ## "", "fade_in", "run", "fade_out", "fade_back": the 2D village
+var _room_phase := "" ## "", "fade_in", "play", "fade_out", "fade_back": the 2D section
 var _room_t := 0.0 ## s into the current room phase
-var _room: Village
-var _room_d := 0.0 ## m along the village road
-var _room_speed := 0.0
+var _room: PlatformSection
+var _room_level := 0 ## which of Levels the gate leads to
 var _room_side := 0.0 ## 0 camera behind, 1 camera at the side (eased)
+var _room_focus := Vector2.ZERO ## where the side camera looks, smoothed
+var _room_result := ""
+var pad := TouchPad.new()
+var _env: Environment
+var _sun: DirectionalLight3D
+var _env_saved := {}
 var _camera_frame := Transform3D.IDENTITY
 var _troll_distance := 12.0
 var _troll_lateral := 0.0
@@ -84,6 +89,7 @@ func _ready() -> void:
 	input.debug_requested.connect(func() -> void: debug_panel.visible = not debug_panel.visible)
 	add_child(hud)
 	hud.pause_pressed.connect(pause)
+	add_child(pad)
 	menus.tuning = tuning
 	add_child(menus)
 	menus.play_pressed.connect(_start_run)
@@ -124,18 +130,18 @@ func _warm_up_shaders() -> void:
 	var kinds: Array = ObstacleTypes.DATA.keys() + ["gate", "barrel_lying"]
 	for kind: String in kinds:
 		warm.add_child(ObstacleTypes.build(kind))
-	for color: Color in [Shapes.GROUND, Shapes.LINE, Shapes.HOLE_EDGE, Shapes.HOUSE, Shapes.ROOF,
-			Village.GRASS, Village.EARTH, Village.WATER, Village.MOUNTAIN, Village.TREE]:
+	for node: Node3D in [PlatformArt.crate(), PlatformArt.enemy(), PlatformArt.rune(), PlatformArt.lever(),
+			PlatformArt.flag(), PlatformArt.gate(), PlatformArt.axe(), PlatformArt.entrance("longhouse"),
+			PlatformArt.entrance("mound"), PlatformArt.entrance("portal")]:
+		warm.add_child(node)
+	for color: Color in [Shapes.GROUND, Shapes.LINE, Shapes.HOLE_EDGE, Shapes.HOUSE, Shapes.ROOF]:
 		var two := Shapes.box(Vector3.ONE, color)
 		two.material_override = Shapes.two_sided(color)
 		warm.add_child(two)
 		warm.add_child(Shapes.box(Vector3.ONE, color))
 	warm.add_child(Shapes.cylinder(0.3, 0.08, Shapes.COIN))
-	var cone := MeshInstance3D.new()
-	cone.mesh = Village._cone()
-	warm.add_child(cone)
 	var label := Label3D.new()
-	label.text = "LANDSBY"
+	label.text = "LANGHUSET"
 	label.outline_size = 12
 	warm.add_child(label)
 	get_tree().create_timer(0.3).timeout.connect(warm.queue_free)
@@ -198,6 +204,9 @@ func _continue() -> void:
 	if state != "over" or not Settings.spend(run.continue_price()):
 		return
 	run.revive()
+	if _room != null:
+		_room.revive()
+		_room_result = ""
 	_hit_before = false
 	menus.hide_all()
 	input.clear()
@@ -333,7 +342,7 @@ func _check_collisions(old_s: float) -> void:
 				Sound.play("treasure" if c.get("value", 1) > 1 else "coin")
 
 
-## Running through a gate's lane enters the placeholder 2D room.
+## Running through a gate's lane enters its 2D section.
 func _check_gates(old_s: float) -> void:
 	for chunk in track.nearby_chunks(run.distance):
 		var gate := chunk.gate
@@ -344,12 +353,13 @@ func _check_gates(old_s: float) -> void:
 		if absf(player.lateral - gate.x) < 1.3:
 			_room_phase = "fade_in"
 			_room_t = 0.0
+			_room_level = gate.get("level", 0)
 			Sound.play("gate")
 
 
-## Through the gate: a short fade, then the 2D village. The camera swings
-## round to the side as you start running, and back behind you near the
-## end; a fade at the way out puts you back on the main road, slower.
+## Through the gate: a short fade, then the 2D section, the camera swinging
+## round from behind you to the side. At the way out a fade puts you back
+## on the main road, slower for a while.
 func _step_room(delta: float) -> void:
 	_room_t += delta
 	var fade := tuning.gate_fade_time
@@ -359,15 +369,12 @@ func _step_room(delta: float) -> void:
 			_place(delta)
 			if _room_t >= fade:
 				_open_room()
-		"run":
+		"play":
 			hud.show_room(clampf(1.0 - _room_t / fade, 0.0, 1.0))
-			_run_room(delta)
-			if _room_d >= _room.length - 2.0:
-				_room_phase = "fade_out"
-				_room_t = 0.0
+			_play_room(delta, TouchPad.read())
 		"fade_out":
 			hud.show_room(clampf(_room_t / fade, 0.0, 1.0))
-			_run_room(delta)
+			_play_room(delta, {})
 			if _room_t >= fade:
 				_close_room()
 		"fade_back":
@@ -384,37 +391,44 @@ func in_room() -> bool:
 
 
 func _open_room() -> void:
-	var rng := RandomNumberGenerator.new()
-	rng.seed = seed_value * 31 + run.gates_entered
-	_room = Village.new()
+	_room = PlatformSection.new()
 	add_child(_room)
-	_room_speed = clampf(run.base_speed() * tuning.village_speed, 8.0, 14.0)
-	_room.build(rng, _room_speed, rng.randf_range(tuning.village_min, tuning.village_max), tuning)
-	# The track is hidden meanwhile, so the village can lie over it, its
-	# middle at the origin (so the run never gets far from it).
-	_room.position = Vector3(0.0, 0.0, _room.length * 0.5)
-	_room_d = 0.0
+	# The track is hidden meanwhile, so the level can lie over it, at the origin.
+	_room.setup(Levels.at(_room_level), tuning, player)
 	_room_side = 0.0
-	_room_phase = "run"
+	_room_result = ""
+	_room_phase = "play"
 	_room_t = 0.0
 	track.visible = false
+	troll.visible = false
 	player.drift_lane = 0
 	player.gap_open = false
 	player.can_fall = false
 	player.set_layout("single")
-	player.place_in_lane(0)
+	player.reset_pose()
 	input.clear()
+	_apply_theme(_room.look())
+	_room_focus = _room.focus()
 	_place_room(0.0)
 	reset_physics_interpolation()
+	pad.visible = true
+	hud.show_title(_room.level.name.to_upper())
 	Sound.music("village")
 
 
 func _close_room() -> void:
+	Settings.total_runes += _room.runes
+	Settings.save()
 	_room.queue_free()
 	_room = null
+	pad.visible = false
+	hud.show_platform(-1, 0, 0, 0)
+	_restore_theme()
 	track.visible = true
+	player.visible = true
 	player.set_layout("full")
-	player.place_in_lane(0)
+	player.reset_pose()
+	input.clear()
 	_camera_frame = track.frame_at(run.distance)
 	_place(0.0)
 	reset_physics_interpolation()
@@ -423,65 +437,83 @@ func _close_room() -> void:
 	Sound.music("run")
 
 
-## One tick on the village road.
-func _run_room(delta: float) -> void:
-	input.process_buffer(delta, _act)
+## One tick in the 2D section. The run's timers go on (not its distance),
+## coins count for the run, and running out of hearts ends it.
+func _play_room(delta: float, pressed: Dictionary) -> void:
 	run.tick(delta)
-	var moved := _room_speed * run.speed() / run.base_speed() * delta
-	_room_d += moved
-	run.extra_distance += moved
-	player.step(delta, 0.0)
-	if _room.in_gap(_room_d) and player.jump_time < 0.0 and player.height <= 0.05:
-		run.fall()
-	var bottom := player.height
-	var top := bottom + player.body_height()
-	for o in _room.obstacles:
-		if o.hit or absf(o.d - _room_d) > o.depth * 0.5 + PLAYER_HALF_DEPTH:
-			continue
-		if bottom < o.y_max and top > o.y_min:
-			o.hit = true
-			player.stagger()
-			run.hit(false)
-	for c in _room.coins:
-		if not c.taken and absf(c.d - _room_d) < 0.7 and bottom < c.y + 1.2 and bottom > c.y - 1.0:
-			c.taken = true
-			c.node.visible = false
-			run.coins += 1
-			Sound.play("coin")
-	_after_hits()
+	var result := _room.step(delta, pressed) if _room_result == "" else ""
+	run.coins += _room.coins
+	_room.coins = 0
+	if result == "exit" and _room_phase == "play":
+		_room_result = result
+		_room_phase = "fade_out"
+		_room_t = 0.0
+		Sound.play("gate")
+	elif result == "dead":
+		_room_result = result
+		run.over = true
 	_place_room(delta)
 	hud.refresh(run)
 
 
-## Camera, player and troll in the village. The camera eases between the
-## view from behind (as on the track) and the flat view from the side.
+## The camera in the 2D section: it starts behind the player, as in the
+## runner, and swings round to the flat side view, which follows the player
+## and stays inside the level.
 func _place_room(delta: float) -> void:
-	var base := _room.global_transform
-	player.transform = base * Transform3D(Basis(), Vector3(0.0, 0.0, -_room_d))
-	var side_wanted := 1.0 if _room_d > 3.0 and _room_d < _room.length - 14.0 else 0.0
-	_room_side = side_wanted if delta == 0.0 and side_wanted == 0.0 else 		move_toward(_room_side, side_wanted, delta / tuning.village_turn)
-	var s := smoothstep(0.0, 1.0, _room_side)
 	var t := _fit_camera(delta)
+	var level := _room.level
+	var fov := lerpf(tuning.pf_fov, tuning.pf_fov_upright, t)
+	var dist := tuning.pf_camera_distance
+	var half := dist * tan(deg_to_rad(fov * 0.5))
+	var size := get_viewport().get_visible_rect().size
+	var aspect := size.x / size.y
+	# The fov is across the short side: the height lying down, the width upright.
+	var half_h := half if aspect >= 1.0 else half / aspect
+	var half_w := half * aspect if aspect >= 1.0 else half
+	var want := _room.focus()
+	want.x = clampf(want.x, half_w, level.width - half_w) if level.width > half_w * 2.0 else level.width * 0.5
+	var top := level.height + 1.0
+	var bottom := -2.5
+	want.y = clampf(want.y, bottom + half_h, top - half_h) if top - bottom > half_h * 2.0 else (top + bottom) * 0.5
+	var weight := 1.0 - exp(-delta / 0.12)
+	_room_focus = want if delta == 0.0 else _room_focus.lerp(want, weight)
+	var side := Transform3D(Basis(), Vector3(_room_focus.x, _room_focus.y, dist))
+	var p := _room.pos
 	var up := lerpf(tuning.camera_up, tuning.portrait_up, t)
 	var back := lerpf(tuning.camera_back, tuning.portrait_back, t)
 	var aim := lerpf(tuning.camera_look_ahead, tuning.portrait_look_ahead, t)
-	var lift := player.height * 0.3
-	var behind_at := Vector3(0.0, up, -_room_d + back)
-	var behind_look := Vector3(0.0, 0.8, -_room_d - aim)
-	var ahead := lerpf(3.0, 2.0, t)
-	var height := lerpf(1.8, 2.6, t) + lift
-	var side_at := Vector3(tuning.village_side_distance, height, -_room_d - ahead)
-	var side_look := Vector3(0.0, height, -_room_d - ahead)
-	camera.position = base * behind_at.lerp(side_at, s)
-	camera.look_at(base * behind_look.lerp(side_look, s))
-	var side_fov := lerpf(tuning.village_side_fov, tuning.village_side_fov_upright, t)
-	camera.size = lerpf(camera.size, 2.0 * camera.near * tan(deg_to_rad(side_fov * 0.5)), s)
+	var behind := Transform3D(Basis(), Vector3(p.x - back, p.y + up, 0.0)).looking_at(
+		Vector3(p.x + aim, p.y + 0.8, 0.0), Vector3.UP)
+	_room_side = move_toward(_room_side, 1.0, delta / tuning.pf_turn)
+	var s := smoothstep(0.0, 1.0, _room_side)
+	camera.global_transform = _room.global_transform * behind.interpolate_with(side, s)
+	camera.size = lerpf(camera.size, 2.0 * camera.near * tan(deg_to_rad(fov * 0.5)), s)
 	camera.frustum_offset = camera.frustum_offset.lerp(Vector2.ZERO, s)
-	# The troll chases you through the village too, on your heels.
-	var target := 2.8 if run.troll_left > 0.0 or run.over else 12.0
-	_troll_distance = move_toward(_troll_distance, target, delta * 14.0)
-	troll.visible = _troll_distance < 11.0
-	troll.transform = base * Transform3D(Basis(), Vector3(0.0, 1.2, -_room_d + _troll_distance))
+	hud.show_platform(_room.hearts, tuning.pf_hearts, _room.runes, _room.items.filter(
+		func(i: Dictionary) -> bool: return i.kind == "rune").size())
+
+
+## The section's sky and light, and back to the runner's afterwards.
+func _apply_theme(look: Dictionary) -> void:
+	_env_saved = {"sky": _env.background_color, "ambient": _env.ambient_light_color,
+		"energy": _env.ambient_light_energy, "sun": _sun.light_energy, "fog": _env.fog_enabled}
+	_env.background_color = look.sky
+	_env.fog_light_color = look.sky
+	_env.ambient_light_color = look.ambient
+	_env.ambient_light_energy = look.ambient_energy
+	_env.fog_enabled = false
+	_sun.light_energy = look.sun
+
+
+func _restore_theme() -> void:
+	if _env_saved.is_empty():
+		return
+	_env.background_color = _env_saved.sky
+	_env.fog_light_color = _env_saved.sky
+	_env.ambient_light_color = _env_saved.ambient
+	_env.ambient_light_energy = _env_saved.energy
+	_env.fog_enabled = _env_saved.fog
+	_sun.light_energy = _env_saved.sun
 
 
 func _shift_origin() -> void:
@@ -606,6 +638,7 @@ func _apply_view(t: float) -> void:
 
 func _build_environment() -> void:
 	var env := Environment.new()
+	_env = env
 	env.background_mode = Environment.BG_COLOR
 	env.background_color = Color(0.62, 0.75, 0.85)
 	env.ambient_light_source = Environment.AMBIENT_SOURCE_COLOR
@@ -620,6 +653,7 @@ func _build_environment() -> void:
 	world.environment = env
 	add_child(world)
 	var sun := DirectionalLight3D.new()
+	_sun = sun
 	sun.rotation_degrees = Vector3(-55.0, 35.0, 0.0)
 	sun.light_energy = 0.7
 	add_child(sun)

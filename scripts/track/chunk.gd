@@ -325,19 +325,20 @@ func roll(o: Dictionary, distance: float) -> void:
 	node.get_child(0).rotation.x += distance / ObstacleTypes.ROLL_RADIUS
 
 
-## Placeholder 2D gate in one lane: {s, lane, x, node, used}.
-func add_gate(offset: float, lane: int, lane_width: float) -> void:
+## The way into a 2D section in one lane: {s, lane, x, node, used, level}.
+## Its look (longhouse, burial mound, rune portal) fits the level behind it.
+func add_gate(offset: float, lane: int, lane_width: float, level := 0) -> void:
 	var x := lane_x_at(lane, lane_width, offset)
-	var node := ObstacleTypes.build("gate")
+	var node := PlatformArt.entrance(Levels.at(level).entrance)
 	node.transform = local_frame(offset).translated_local(Vector3(x, 0.0, 0.0))
 	node.visible = false
 	_attach(node)
-	gate = {"s": start_s + offset, "lane": lane, "x": x, "node": node, "used": false}
+	gate = {"s": start_s + offset, "lane": lane, "x": x, "node": node, "used": false, "level": level}
 
 
 ## Houses around the end of the village road, a sign where it turns off,
 ## and the name over the gate.
-func add_village(gate_at: float, lane_width: float) -> void:
+func add_village(gate_at: float, lane_width: float, title := "LANDSBY") -> void:
 	var side := gap_side()
 	var road_x := side * (lane_width + gap_drift)
 	for i in 6:
@@ -358,10 +359,10 @@ func add_village(gate_at: float, lane_width: float) -> void:
 			sign_frame.translated_local(Vector3(sign_x, 1.2, 0.0))))
 	_attach(Shapes.sized_box(Vector3(2.6, 0.8, 0.1), Shapes.HOUSE.lightened(0.3),
 			sign_frame.translated_local(Vector3(sign_x, 2.5, 0.0))))
-	_attach(_label("LANDSBY " + ("←" if side < 0 else "→"),
+	_attach(_label(title + " " + ("←" if side < 0 else "→"),
 			sign_frame.translated_local(Vector3(sign_x, 2.5, 0.06))))
-	_attach(_label("LANDSBY", local_frame(gate_at).translated_local(
-			Vector3(lane_x_at(side, lane_width, gate_at), 4.2, 0.0))))
+	_attach(_label(title, local_frame(gate_at).translated_local(
+			Vector3(lane_x_at(side, lane_width, gate_at), 5.2, 0.0))))
 
 
 func _label(text: String, at: Transform3D) -> Label3D:

@@ -1,0 +1,370 @@
+class_name PlatformSection
+extends Node3D
+## The 2D platformer behind an entrance in the runner: one hand-made level,
+## played from the side. Positions are 2D (x right, y up) on the play plane
+## z = 0 of this node; the art is 3D, staged as 2D. step() is one fixed tick
+## and returns "exit" at the way out, "dead" when the hearts run out.
+
+const SIZE := Vector2(0.7, 1.7) ## the player's box
+const CRATE := Vector2(0.98, 0.98)
+const ENEMY := Vector2(0.8, 0.8)
+
+var level: PlatformLevel
+var tuning: GameTuning
+var player: Player ## the runner's character, driven from here
+
+var pos := Vector2.ZERO ## player feet
+var vel := Vector2.ZERO
+var facing := 1
+var on_floor := false
+var climbing := false
+var hearts := 3
+var runes := 0 ## taken in this visit
+var coins := 0 ## taken since the game last asked (it adds them to the run)
+var checkpoint := Vector2.ZERO
+var _coyote := 0.0
+var _buffer := 0.0
+var _hurt := 0.0
+var _attack := 0.0
+var _drop := 0.0
+var _grab_wait := 0.0
+var _cut := false
+
+var crates: Array[Dictionary] = [] ## {pos, start, vel_y, node}
+var enemies: Array[Dictionary] = [] ## {pos, dir, alive, node, squash}
+var items: Array[Dictionary] = [] ## {pos, kind: "rune"/"coin", node, taken}
+var levers: Array[Dictionary] = [] ## {cell, gate: "G"/"K", node, pulled}
+var flags: Array[Dictionary] = [] ## {cell, node, on}
+var gates := {} ## "G"/"K": Array of nodes
+var exit_cell := Vector2i.ZERO
+var _axe: Node3D
+
+
+func setup(data: Dictionary, game_tuning: GameTuning, runner: Player) -> void:
+	level = PlatformLevel.parse(data)
+	tuning = game_tuning
+	player = runner
+	hearts = tuning.pf_hearts
+	var start := level.first("S")
+	pos = Vector2(start.x + 0.5, start.y)
+	checkpoint = pos
+	exit_cell = level.first("X")
+	PlatformArt.build_level(self, level)
+	for cell in level.find("C"):
+		var node := PlatformArt.crate()
+		add_child(node)
+		var at := Vector2(cell.x + 0.5, cell.y)
+		crates.append({"pos": at, "start": at, "vel_y": 0.0, "node": node})
+	for cell in level.find("e"):
+		var node := PlatformArt.enemy()
+		add_child(node)
+		# They start off walking away from you.
+		var away := 1 if cell.x >= start.x else -1
+		enemies.append({"pos": Vector2(cell.x + 0.5, cell.y), "dir": away, "alive": true, "node": node, "squash": 0.0})
+	for c: String in ["r", "o"]:
+		for cell in level.find(c):
+			var node := PlatformArt.rune() if c == "r" else PlatformArt.coin()
+			node.position = Vector3(cell.x + 0.5, cell.y + 0.5, 0.0)
+			add_child(node)
+			items.append({"pos": Vector2(cell.x + 0.5, cell.y + 0.5), "kind": "rune" if c == "r" else "coin",
+				"node": node, "taken": false})
+	for pair: Array in [["p", "G"], ["q", "K"]]:
+		for cell in level.find(pair[0]):
+			var node := PlatformArt.lever()
+			node.position = Vector3(cell.x + 0.5, cell.y, -0.3)
+			add_child(node)
+			levers.append({"cell": cell, "gate": pair[1], "node": node, "pulled": false})
+		gates[pair[1]] = []
+		for cell in level.find(pair[1]):
+			var node := PlatformArt.gate()
+			node.position = Vector3(cell.x + 0.5, cell.y, 0.0)
+			add_child(node)
+			gates[pair[1]].append(node)
+	for cell in level.find("F"):
+		var node := PlatformArt.flag()
+		node.position = Vector3(cell.x + 0.5, cell.y, -0.4)
+		add_child(node)
+		flags.append({"cell": cell, "node": node, "on": false})
+	_axe = PlatformArt.axe()
+	_axe.visible = false
+	add_child(_axe)
+	_place_player()
+
+
+## Background colour and light for the theme, for the game's environment.
+func look() -> Dictionary:
+	return PlatformArt.THEMES[level.theme]
+
+
+func crate_rects(except := -1) -> Array[Rect2]:
+	var rects: Array[Rect2] = []
+	for i in crates.size():
+		if i != except:
+			var c: Vector2 = crates[i].pos
+			rects.append(Rect2(c.x - CRATE.x * 0.5, c.y, CRATE.x, CRATE.y))
+	return rects
+
+
+## input: {left, right, up, down, jump (held), jump_pressed, action_pressed}
+func step(dt: float, input: Dictionary) -> String:
+	_hurt = maxf(_hurt - dt, 0.0)
+	_attack = maxf(_attack - dt, 0.0)
+	_drop = maxf(_drop - dt, 0.0)
+	_grab_wait = maxf(_grab_wait - dt, 0.0)
+	_buffer = tuning.pf_jump_buffer if input.get("jump_pressed", false) else maxf(_buffer - dt, 0.0)
+	var dir := int(input.get("right", false)) - int(input.get("left", false))
+	if dir != 0:
+		facing = dir
+	_step_crates(dt)
+	if climbing:
+		_step_climb(dt, input, dir)
+	else:
+		_step_move(dt, input, dir)
+	if input.get("action_pressed", false):
+		_act()
+	var result := _step_world(dt)
+	_place_player()
+	return result
+
+
+func _cell_of(y_offset: float) -> Vector2i:
+	return Vector2i(floori(pos.x), floori(pos.y + y_offset))
+
+
+func _climbable(cell: Vector2i) -> bool:
+	return level.ladder(cell.x, cell.y) or level.rope(cell.x, cell.y)
+
+
+func _step_move(dt: float, input: Dictionary, dir: int) -> void:
+	# Grab a ladder by pressing up or down on it, a rope by touching it in the air.
+	var body := _climbable(_cell_of(0.4)) or _climbable(_cell_of(1.2))
+	var below := _climbable(_cell_of(-0.3))
+	var on_rope := level.rope(floori(pos.x), floori(pos.y + 1.2))
+	if _grab_wait <= 0.0 and ((body and input.get("up", false)) or (below and on_floor and input.get("down", false))
+			or (on_rope and not on_floor)):
+		climbing = true
+		vel = Vector2.ZERO
+		pos.x = floori(pos.x) + 0.5
+		if below and not body:
+			pos.y -= 0.15
+		return
+	var accel := tuning.pf_accel if on_floor else tuning.pf_air_accel
+	var target := dir * tuning.pf_run_speed
+	var extra := crate_rects()
+	# Pushing a crate: it slides if nothing is in its way, and slows you down.
+	if on_floor and dir != 0:
+		var reach := Rect2(pos.x - SIZE.x * 0.5 + dir * 0.06, pos.y + 0.05, SIZE.x, SIZE.y - 0.1)
+		for i in crates.size():
+			var c: Dictionary = crates[i]
+			var r := Rect2(c.pos.x - CRATE.x * 0.5, c.pos.y, CRATE.x, CRATE.y)
+			if reach.intersects(r) and absf(c.pos.y - pos.y) < 0.3:
+				target = dir * tuning.pf_push_speed
+				var others := crate_rects(i)
+				var moved := level.move(c.pos, CRATE, Vector2(dir * tuning.pf_push_speed, 0.0), dt, others)
+				c.pos = moved.pos
+				extra = crate_rects()
+	vel.x = move_toward(vel.x, target, accel * dt)
+	# Jumping, with a moment's grace after an edge and before landing.
+	var jump_speed := sqrt(2.0 * tuning.pf_gravity * tuning.pf_jump_height)
+	if _buffer > 0.0 and (on_floor or _coyote > 0.0):
+		_buffer = 0.0
+		_coyote = 0.0
+		if input.get("down", false) and _on_one_way():
+			_drop = 0.25
+		else:
+			vel.y = jump_speed
+			_cut = false
+			Sound.play("jump")
+	if not input.get("jump", false) and vel.y > jump_speed * tuning.pf_jump_cut and not _cut:
+		vel.y = jump_speed * tuning.pf_jump_cut
+		_cut = true
+	vel.y = maxf(vel.y - tuning.pf_gravity * dt, -tuning.pf_max_fall)
+	var moved := level.move(pos, SIZE, vel, dt, extra, _drop > 0.0)
+	pos = moved.pos
+	vel = moved.vel
+	on_floor = moved.floor
+	_coyote = tuning.pf_coyote if on_floor else maxf(_coyote - dt, 0.0)
+
+
+func _on_one_way() -> bool:
+	var cy := floori(pos.y - 0.05)
+	for cx in [floori(pos.x - SIZE.x * 0.45), floori(pos.x + SIZE.x * 0.45)]:
+		if level.one_way(cx, cy) and not level.solid(cx, cy):
+			return true
+	return false
+
+
+func _step_climb(dt: float, input: Dictionary, dir: int) -> void:
+	var up := int(input.get("up", false)) - int(input.get("down", false))
+	if input.get("jump_pressed", false):
+		climbing = false
+		_grab_wait = 0.3
+		vel = Vector2(dir * tuning.pf_run_speed, sqrt(2.0 * tuning.pf_gravity * tuning.pf_jump_height) * 0.75)
+		Sound.play("jump")
+		return
+	vel = Vector2(0.0, up * tuning.pf_climb_speed)
+	var moved := level.move(pos, SIZE, vel, dt, crate_rects(), true, false)
+	pos = moved.pos
+	# Off the top or bottom, or stepped sideways off it: walking again.
+	var still := _climbable(_cell_of(0.4)) or _climbable(_cell_of(1.0))
+	if not still:
+		climbing = false
+		if up > 0:
+			pos.y = ceilf(pos.y - 0.01) # up onto the ladder top
+		vel = Vector2.ZERO
+	elif moved.floor and up < 0:
+		climbing = false
+	elif dir != 0 and not level.rope(floori(pos.x), floori(pos.y + 1.0)):
+		climbing = false
+		_grab_wait = 0.2
+	on_floor = not climbing and level.grounded(pos, SIZE, crate_rects())
+
+
+func _step_crates(dt: float) -> void:
+	for i in crates.size():
+		var c: Dictionary = crates[i]
+		c.vel_y = maxf(c.vel_y - tuning.pf_gravity * dt, -tuning.pf_max_fall)
+		var moved := level.move(c.pos, CRATE, Vector2(0.0, c.vel_y), dt, crate_rects(i))
+		c.pos = moved.pos
+		if moved.floor:
+			c.vel_y = 0.0
+		if c.pos.y < -5.0:
+			c.pos = c.start
+			c.vel_y = 0.0
+		c.node.position = Vector3(c.pos.x, c.pos.y + CRATE.y * 0.5, 0.0)
+
+
+## The action button: pull a lever within reach, otherwise swing the axe.
+func _act() -> void:
+	for l in levers:
+		if not l.pulled and absf(l.cell.x + 0.5 - pos.x) < 1.2 and absf(l.cell.y - pos.y) < 1.2:
+			l.pulled = true
+			level.open_gates[l.gate] = true
+			PlatformArt.pull(l.node)
+			for g: Node3D in gates[l.gate]:
+				PlatformArt.open(g)
+			Sound.play("gate")
+			return
+	if _attack <= 0.0:
+		_attack = tuning.pf_attack_time
+		Sound.play("slide")
+
+
+func _box() -> Rect2:
+	return Rect2(pos.x - SIZE.x * 0.5, pos.y, SIZE.x, SIZE.y)
+
+
+func _step_world(dt: float) -> String:
+	var me := _box()
+	# Enemies walk to and fro, turning at walls and edges.
+	for e in enemies:
+		if not e.alive:
+			e.squash += dt
+			e.node.scale = Vector3(1.0 + e.squash * 3.0, maxf(0.05, 1.0 - e.squash * 6.0), 1.0)
+			e.node.visible = e.squash < 0.4
+			continue
+		var ahead := Vector2i(floori(e.pos.x + e.dir * 0.5), floori(e.pos.y - 0.1))
+		var floor_ahead := level.solid(ahead.x, ahead.y) or level.one_way(ahead.x, ahead.y)
+		var moved := level.move(e.pos, ENEMY, Vector2(e.dir * tuning.pf_enemy_speed, -4.0), dt, crate_rects())
+		e.pos = moved.pos
+		if moved.wall != 0 or (moved.floor and not floor_ahead):
+			e.dir = -e.dir
+		e.node.position = Vector3(e.pos.x, e.pos.y, 0.0)
+		e.node.rotation.y = 0.35 * e.dir # mostly facing you, turned a little the way it walks
+		var r := Rect2(e.pos.x - ENEMY.x * 0.5, e.pos.y, ENEMY.x, ENEMY.y)
+		if _attack > 0.0:
+			var swing := Rect2(pos.x + (0.0 if facing > 0 else -1.4), pos.y + 0.3, 1.4, 1.3)
+			if swing.intersects(r):
+				_defeat(e)
+				continue
+		if me.intersects(r):
+			if vel.y < 0.0 and pos.y > e.pos.y + ENEMY.y * 0.4:
+				_defeat(e)
+				vel.y = sqrt(2.0 * tuning.pf_gravity * 1.2)
+			else:
+				_hurt_by(signf(pos.x - e.pos.x))
+	# Spikes.
+	for cx in [floori(me.position.x + 0.05), floori(me.end.x - 0.05)]:
+		if level.at(cx, floori(pos.y + 0.2)) == "^":
+			_hurt_by(0.0)
+			vel.y = sqrt(2.0 * tuning.pf_gravity * 1.5)
+			break
+	# Runes and coins.
+	for item in items:
+		if item.taken:
+			continue
+		# Coins spin; rune stones bob, so their rune always faces you.
+		if item.kind == "coin":
+			item.node.rotation.y += dt * 2.0
+		else:
+			item.node.position.y = item.pos.y + 0.12 * sin(Time.get_ticks_msec() * 0.003 + item.pos.x)
+		if me.grow(0.2).has_point(item.pos):
+			item.taken = true
+			item.node.visible = false
+			if item.kind == "rune":
+				runes += 1
+				Sound.play("treasure")
+			else:
+				coins += 1
+				Sound.play("coin")
+	# Checkpoints.
+	for f in flags:
+		if not f.on and absf(f.cell.x + 0.5 - pos.x) < 0.8 and absf(f.cell.y - pos.y) < 1.5:
+			f.on = true
+			checkpoint = Vector2(f.cell.x + 0.5, f.cell.y)
+			PlatformArt.raise(f.node)
+			Sound.play("count")
+	# Falling out of the level.
+	if pos.y < -4.0:
+		hearts -= 1
+		Sound.play("hit")
+		pos = checkpoint
+		vel = Vector2.ZERO
+		climbing = false
+		_hurt = tuning.pf_hurt_time
+	if hearts <= 0:
+		return "dead"
+	if absf(exit_cell.x + 0.5 - pos.x) < 0.6 and absf(exit_cell.y - pos.y) < 1.0:
+		return "exit"
+	return ""
+
+
+func _defeat(e: Dictionary) -> void:
+	e.alive = false
+	Sound.play("hit", 1.6)
+
+
+func _hurt_by(from: float) -> void:
+	if _hurt > 0.0:
+		return
+	hearts -= 1
+	_hurt = tuning.pf_hurt_time
+	climbing = false
+	vel = Vector2(from * 6.0, 7.0)
+	Sound.play("hit")
+	Settings.buzz(80)
+
+
+## Back on your feet at the last checkpoint with full hearts (after paying to continue).
+func revive() -> void:
+	hearts = tuning.pf_hearts
+	pos = checkpoint
+	vel = Vector2.ZERO
+	climbing = false
+	_hurt = tuning.pf_hurt_time
+
+
+func _place_player() -> void:
+	var turn := 0.0 if climbing else -PI / 2.0 * facing
+	player.transform = global_transform * Transform3D(Basis(Vector3.UP, turn), Vector3(pos.x, pos.y, 0.0))
+	player.visible = _hurt <= 0.0 or fmod(_hurt, 0.2) > 0.08
+	_axe.visible = _attack > 0.0
+	if _attack > 0.0:
+		var u := 1.0 - _attack / tuning.pf_attack_time
+		_axe.position = Vector3(pos.x + facing * 0.55, pos.y + 1.1, 0.3)
+		_axe.rotation = Vector3(0.0, 0.0, -facing * lerpf(-1.2, 1.6, u))
+
+
+## Where the camera should look (on the play plane).
+func focus() -> Vector2:
+	return pos + Vector2(facing * 1.5, 1.2)

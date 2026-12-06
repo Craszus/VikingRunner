@@ -16,6 +16,9 @@ func _run() -> void:
 	var seen := {}
 	for i in 60 * 60 * 10:
 		game.step(DT)
+		# 2D sections: a look round, then straight to the way out.
+		if game._room != null and game._room_phase == "play" and game._room_t > 1.0:
+			game._room.pos = Vector2(game._room.exit_cell.x + 0.5, game._room.exit_cell.y)
 		worst_pos = maxf(worst_pos, game.player.position.length())
 		for chunk: Chunk in game.track.chunks:
 			seen["gap" if chunk.kind.begins_with("gap") else chunk.kind] = true
@@ -339,7 +342,7 @@ func _test_track_types() -> void:
 	_check(high_lanes.size() == 3, "high route in every lane")
 
 	_test_gap()
-	_test_village()
+	_test_platformer()
 	_check(Updater.is_newer("v0.6.10", "0.6.9") and not Updater.is_newer("v0.6.8", "0.6.8")
 		and not Updater.is_newer("v0.5.20", "0.6.1") and Updater.is_newer("v1.0", "0.9.9"),
 		"update check compares versions as numbers")
@@ -577,6 +580,7 @@ func _test_gate(enter: bool) -> void:
 	var side_view := false
 	var track_hidden := true
 	var track_s := -1.0
+	var level := -1
 	while not gate.used or game.in_room():
 		if not game.in_room() and game.player.lane != lane and not game.player.is_changing_lane():
 			game.player.try_action("left" if lane < game.player.lane else "right")
@@ -585,12 +589,17 @@ func _test_gate(enter: bool) -> void:
 		was_dark = was_dark or game.in_room()
 		if game._room != null:
 			room_time += DT
+			level = game._room_level
 			if track_s < 0.0:
 				track_s = game.run.distance
 			track_hidden = track_hidden and not game.track.visible and game.run.distance == track_s
-			# Looking straight at the road from the side: along -x of the village.
+			# Looking straight at the level from the side.
 			var look: Vector3 = -game.camera.global_transform.basis.z
-			side_view = side_view or look.dot(game._room.global_transform.basis.x) < -0.98
+			side_view = side_view or look.dot(-game._room.global_transform.basis.z) > 0.999
+			# After a look round, straight to the way out.
+			if room_time > 3.0 and game._room_phase == "play":
+				var out: Vector2i = game._room.exit_cell
+				game._room.pos = Vector2(out.x + 0.5, out.y)
 	_check(visible_all_along, "the gate is in sight all along its road")
 	if enter:
 		var slow: float = game.run.speed() / game.run.base_speed()
@@ -598,10 +607,10 @@ func _test_gate(enter: bool) -> void:
 			"through the gate: 2D room, then %.0f%% speed" % (slow * 100.0))
 		_check(game.player.lane == 0 and absf(game.player.lateral) < 0.01,
 			"back from the room in the middle lane (lane %d)" % game.player.lane)
-		_check(room_time > game.tuning.village_min - 1.0 and room_time < game.tuning.village_max + 3.0,
-			"the village takes %.0f s" % room_time)
-		_check(side_view and track_hidden and game.run.extra_distance > 100.0 and game.track.visible,
-			"the camera swings round to the side in the village; the track waits, hidden (%.0f m run there)" % game.run.extra_distance)
+		_check(level == gate.level and game.track.gates_built >= 1,
+			"the gate leads to its level (%s)" % Levels.at(level).name)
+		_check(side_view and track_hidden and game.track.visible and not game.pad.visible,
+			"the camera swings round to the side in the 2D section; the track waits, hidden")
 		for i in int(60 * 3.1):
 			game.step(DT)
 		_check(is_equal_approx(game.run.speed(), game.run.base_speed()), "back to full speed after 3 s")
@@ -610,33 +619,209 @@ func _test_gate(enter: bool) -> void:
 	game.free()
 
 
-## A bot that jumps and slides at the right moment gets through the
-## village without a hit, and picks up coins on the way.
-func _test_village() -> void:
-	for attempt in 3:
-		var game: Node = _new_game("straight")
-		for i in 60:
-			game.step(DT)
-		game._room_phase = "fade_in"
-		game._room_t = 0.0
-		var hits := 0
-		var troll := false
-		while game.in_room() and not game.run.over:
-			var room: Village = game._room
-			if room != null and game.player.jump_time < 0.0 and game.player.slide_left <= 0.0:
-				var d: float = game._room_d
-				var lead: float = game._room_speed * 0.3
-				for o in room.obstacles:
-					if o.d - d > 0.0 and o.d - d < lead + o.depth * 0.5:
-						game.player.try_action("slide" if o.y_min > 0.5 else "jump")
-				for g in room.gaps:
-					if g.x - d > 0.0 and g.x - d < lead * 0.6:
-						game.player.try_action("jump")
-			game.step(DT)
-			troll = troll or game.run.troll_left > 0.0
-		_check(not game.run.over and not troll and game.run.coins > 10,
-			"a careful runner gets through the village untouched (%d coins)" % game.run.coins)
-		game.free()
+## The 2D platformer: jump, crates, levers, enemies, falling, and every
+## hand-made level can be finished with all its runes in reach.
+func _test_platformer() -> void:
+	var game: Node = _new_game("straight")
+	var tu: GameTuning = game.tuning
+	var flat := """
+		#..........................#
+		#..........................#
+		#..........................#
+		#..........................#
+		#.S...C.......e.....p.G..X.#
+		############################
+	"""
+	var make := func(map: String, data := {}) -> PlatformSection:
+		var section := PlatformSection.new()
+		game.add_child(section)
+		section.setup(data if not data.is_empty() else {"name": "test", "theme": "longhouse", "map": map}, tu, game.player)
+		return section
+	var held := {"jump": true, "jump_pressed": true}
+	var pf: PlatformSection = make.call(flat)
+	var apex := 0.0
+	pf.step(DT, held)
+	for i in 90:
+		pf.step(DT, {"jump": true})
+		apex = maxf(apex, pf.pos.y - 1.0)
+	_check(absf(apex - tu.pf_jump_height) < 0.15 and pf.on_floor, "platformer jump apex %.2f m, and lands" % apex)
+	pf.step(DT, held)
+	var short := 0.0
+	for i in 90:
+		pf.step(DT, {})
+		short = maxf(short, pf.pos.y - 1.0)
+	_check(short < apex * 0.5, "a tap gives a short jump (%.2f m)" % short)
+	var crate_x: float = pf.crates[0].pos.x
+	for i in 60:
+		pf.step(DT, {"right": true})
+	_check(pf.crates[0].pos.x > crate_x + 1.0 and pf.pos.x < pf.crates[0].pos.x, "walking into a crate pushes it")
+	# Stomping the enemy: dropped onto it from above.
+	var enemy: Dictionary = pf.enemies[0]
+	pf.pos = Vector2(enemy.pos.x, enemy.pos.y + 1.5)
+	pf.vel = Vector2.ZERO
+	var hearts := pf.hearts
+	for i in 30:
+		pf.step(DT, {})
+	_check(not enemy.alive and pf.hearts == hearts, "jumping on an enemy beats it")
+	# The lever opens the gate; the way out ends the section.
+	var lever: Dictionary = pf.levers[0]
+	pf.pos = Vector2(lever.cell.x + 0.5, 1.0)
+	_check(pf.level.solid(lever.cell.x + 2, 1), "the gate is shut")
+	pf.step(DT, {"action_pressed": true})
+	_check(lever.pulled and not pf.level.solid(lever.cell.x + 2, 1), "the lever opens the gate")
+	var result := ""
+	for i in 120:
+		result = pf.step(DT, {"right": true})
+		if result != "":
+			break
+	_check(result == "exit", "through the gate to the way out")
+	pf.queue_free()
+
+	pf = make.call(flat)
+	var e: Dictionary = pf.enemies[0]
+	pf.pos = Vector2(e.pos.x - 0.6, 1.0)
+	pf.step(DT, {})
+	_check(pf.hearts == tu.pf_hearts - 1, "walking into an enemy costs a heart")
+	pf.pos = Vector2(e.pos.x - 1.2, 1.0)
+	pf.facing = 1
+	pf._hurt = 0.0
+	pf.step(DT, {"action_pressed": true})
+	pf.step(DT, {})
+	_check(not e.alive, "the axe beats an enemy in front")
+	pf.queue_free()
+
+	var pit := """
+		...........
+		.S.F.......
+		####...####
+	"""
+	pf = make.call(pit)
+	for i in 30:
+		pf.step(DT, {"right": true})
+	var fell := false
+	for i in 200:
+		pf.step(DT, {"right": true})
+		if pf.hearts < tu.pf_hearts:
+			fell = true
+			break
+	_check(fell and absf(pf.pos.x - 3.5) < 0.01, "falling in a pit costs a heart, back at the checkpoint")
+	pf.queue_free()
+
+	var ladder := """
+		..H====..
+		..H......
+		..H......
+		.SH......
+		#########
+	"""
+	pf = make.call(ladder)
+	pf.pos = Vector2(2.5, 1.0)
+	for i in 120:
+		pf.step(DT, {"up": true})
+	pf.step(DT, {})
+	_check(pf.pos.y > 4.9 and not pf.climbing and pf.on_floor, "climbs a ladder up onto the loft (%.1f m)" % pf.pos.y)
+	pf.queue_free()
+
+	for data: Dictionary in Levels.ALL:
+		var level := PlatformLevel.parse(data)
+		var problem := _unreachable(level)
+		_check(problem == "" and level.find("r").size() == 3 and level.find("S").size() == 1,
+			"%s can be finished, 3 runes in reach %s" % [level.name, problem])
+		make.call("", data).queue_free()
+
+	# In the game: losing the last heart ends the run; paying on revives you.
+	game._room_level = 0
+	game._room_phase = "fade_in"
+	game._room_t = 0.0
+	for i in 60:
+		game.step(DT)
+	_check(game._room != null and game.pad.visible and not game.track.visible, "into the 2D section")
+	game._room.hearts = 1
+	game._room.pos.y = -10.0
+	game.step(DT)
+	game.step(DT)
+	_check(game.run.over and game.state == "over", "losing the last heart ends the run")
+	Settings.total_coins = 1000
+	game._continue()
+	_check(game._room.hearts == tu.pf_hearts and game.state == "countdown", "continuing revives you in the section")
+	game.free()
+
+
+## Checks a level can be played through, roughly: places you can stand,
+## walked, jumped (3 across, 2 up) or climbed between, gates opening once
+## their lever is in reach, crates as steps along their floor. Returns "" or
+## what cannot be reached.
+func _unreachable(level: PlatformLevel) -> String:
+	var lever_gate := {"p": "G", "q": "K"}
+	var climb := func(x: int, y: int) -> bool: return level.ladder(x, y) or level.rope(x, y)
+	var free := func(x: int, y: int) -> bool: return not level.solid(x, y) and x >= 0 and x < level.width
+	# Crate tops: anywhere along the floor the crate can be pushed.
+	var crate_tops := {}
+	for c in level.find("C"):
+		for dir: int in [-1, 1]:
+			var x := c.x
+			while free.call(x, c.y) and (level.solid(x, c.y - 1) or level.one_way(x, c.y - 1)):
+				crate_tops[Vector2i(x, c.y + 1)] = true
+				x += dir
+	var reached := {}
+	while true:
+		var stand := func(x: int, y: int) -> bool:
+			return free.call(x, y) and free.call(x, y + 1) and (crate_tops.has(Vector2i(x, y))
+				or level.solid(x, y - 1) or level.one_way(x, y - 1))
+		reached = {}
+		var todo: Array[Vector2i] = [level.first("S")]
+		reached[todo[0]] = true
+		while not todo.is_empty():
+			var at: Vector2i = todo.pop_back()
+			var next: Array[Vector2i] = []
+			if climb.call(at.x, at.y):
+				next.append(at + Vector2i(0, -1))
+				next.append(at + Vector2i(0, 1))
+			if climb.call(at.x, at.y - 1):
+				next.append(at + Vector2i(0, -1))
+			var on_rope := level.rope(at.x, at.y)
+			for dx in range(-4, 5):
+				for dy in range(-12, 4):
+					var to := at + Vector2i(dx, dy)
+					var ok: bool = stand.call(to.x, to.y)
+					var grab: bool = climb.call(to.x, to.y) and absi(dx) <= 4 and dy <= 3
+					if not ok and not grab:
+						continue
+					if ok and (absi(dx) > (4 if dy <= 0 else 3) or dy > (1 if on_rope else 2)):
+						continue
+					# A clear way at the top of the arc.
+					var high := maxi(at.y, to.y)
+					var clear := true
+					for x in range(mini(at.x, to.x), maxi(at.x, to.x) + 1):
+						if not free.call(x, high) or not free.call(x, high + 1):
+							clear = false
+					if clear:
+						next.append(to)
+			for n in next:
+				if not reached.has(n) and n.y >= 0 and n.y < level.height and free.call(n.x, n.y) \
+						and (stand.call(n.x, n.y) or climb.call(n.x, n.y)):
+					reached[n] = true
+					todo.append(n)
+		var opened := false
+		for c: String in lever_gate:
+			for l in level.find(c):
+				if reached.has(l) and not level.open_gates.get(lever_gate[c], false):
+					level.open_gates[lever_gate[c]] = true
+					opened = true
+		if not opened:
+			break
+	var missing: Array[String] = []
+	if not reached.has(level.first("X")):
+		missing.append("exit")
+	for r in level.find("r"):
+		var got := false
+		for dy in 4:
+			for dx in range(-1, 2):
+				got = got or reached.has(r + Vector2i(dx, -dy))
+		if not got:
+			missing.append("rune %s" % r)
+	level.open_gates = {}
+	return "" if missing.is_empty() else str(missing)
 
 
 ## Waits in the side street, comes out, and is in its lane in good time.

@@ -78,14 +78,6 @@ func speed_share(time: float) -> float:
 @export var gate_interval_max := 300.0
 @export var gate_show_ahead := 3.0 ## s; not used since gates got their own road
 @export var gate_clear := 1.5 ## s of empty track before and after a gate
-@export var gate_room_time := 2.0 ## s the placeholder text is shown (not used since the village)
-@export var village_min := 20.0 ## s through the 2D village
-@export var village_max := 40.0
-@export var village_speed := 0.85 ## of normal speed, at least 8 and at most 14 m/s
-@export var village_turn := 1.2 ## s for the camera to swing round to the side and back
-@export var village_side_fov := 25.0 ## degrees across the short side, lying down; narrow, so it looks flat
-@export var village_side_fov_upright := 30.0
-@export var village_side_distance := 16.0 ## m from the road to the camera
 @export var gate_fade_time := 0.5
 @export var gate_resume_speed := 0.6 ## of normal speed, after the room
 @export var gate_resume_time := 3.0 ## s to ramp back to full speed
@@ -96,3 +88,24 @@ func speed_share(time: float) -> float:
 @export var continue_price_growth := 2.0 ## each further continue in the same run costs this much more
 @export var continue_shield := 3.0 ## s you pass through everything after continuing
 @export var continue_countdown := 3.0 ## s of 3-2-1 before the run goes on
+
+@export_group("Platformer")
+@export var pf_run_speed := 6.0 ## m/s
+@export var pf_accel := 45.0 ## m/s² on the ground
+@export var pf_air_accel := 28.0 ## m/s² in the air
+@export var pf_gravity := 32.0 ## m/s²
+@export var pf_jump_height := 2.3 ## m, holding the button
+@export var pf_jump_cut := 0.4 ## share of the jump speed kept when the button is let go early
+@export var pf_coyote := 0.1 ## s after leaving an edge when a jump still counts
+@export var pf_jump_buffer := 0.12 ## s a jump press is remembered before landing
+@export var pf_max_fall := 18.0 ## m/s
+@export var pf_climb_speed := 4.0 ## m/s on ladders and ropes
+@export var pf_push_speed := 2.5 ## m/s while pushing a crate
+@export var pf_hearts := 3
+@export var pf_hurt_time := 1.2 ## s you blink and cannot be hurt after a hit
+@export var pf_enemy_speed := 1.5 ## m/s
+@export var pf_attack_time := 0.3 ## s an axe swing lasts
+@export var pf_camera_distance := 14.0 ## m from the play plane
+@export var pf_fov := 38.0 ## degrees across the short side, lying down
+@export var pf_fov_upright := 40.0
+@export var pf_turn := 1.0 ## s for the camera to swing round from behind to the side

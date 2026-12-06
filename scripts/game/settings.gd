@@ -10,6 +10,7 @@ static var swipe := 1.0 ## swipe length needed, 0.5 (short) .. 1.5 (long)
 static var show_fps := false
 static var best_distance := 0
 static var total_coins := 0
+static var total_runes := 0 ## runes found in the 2D sections, all runs
 static var skip_menu := false ## "Spill igjen" goes straight into a new run
 static var _loaded := false
 static var persist := true ## tests turn this off, so they never touch the saved file
@@ -28,6 +29,7 @@ static func load_all() -> void:
 		show_fps = file.get_value("settings", "show_fps", show_fps)
 		best_distance = file.get_value("records", "best_distance", best_distance)
 		total_coins = file.get_value("records", "total_coins", total_coins)
+		total_runes = file.get_value("records", "total_runes", total_runes)
 	apply()
 
 
@@ -43,6 +45,7 @@ static func save() -> void:
 	file.set_value("settings", "show_fps", show_fps)
 	file.set_value("records", "best_distance", best_distance)
 	file.set_value("records", "total_coins", total_coins)
+	file.set_value("records", "total_runes", total_runes)
 	file.save(FILE)
 	apply()
 

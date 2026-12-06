@@ -113,6 +113,19 @@ func place_in_lane(target: int) -> void:
 	_update_visual()
 
 
+## Standing still in the middle lane, on the ground: into and out of a 2D section.
+func reset_pose() -> void:
+	height = 0.0
+	floor_y = 0.0
+	jump_time = -1.0
+	_fall_speed = 0.0
+	_drop_velocity = 0.0
+	slide_left = 0.0
+	stagger_left = 0.0
+	_shift_z = 0.0
+	place_in_lane(0)
+
+
 ## Back to the lane you came from, staggering.
 func bounce_back() -> void:
 	_move_to_lane(previous_lane)
