@@ -43,19 +43,19 @@ uniform vec3 top : source_color;
 uniform vec3 horizon : source_color;
 uniform float melt = 0.0;
 uniform vec3 melt_color : source_color;
-varying vec3 dir;
-void vertex() {
-	dir = (MODEL_MATRIX * vec4(VERTEX, 1.0)).xyz - CAMERA_POSITION_WORLD;
-}
+uniform vec3 sky_seen : source_color;
 void fragment() {
 	vec3 c = texture(tex_a, UV).rgb;
 	if (mix_ab > 0.001) {
 		c = mix(c, texture(tex_b, UV).rgb, mix_ab);
 	}
-	// The top of the painting melts into the sky behind it.
-	vec3 sky = mix(horizon, top, pow(clamp(normalize(dir).y, 0.0, 1.0), 0.5));
-	c = mix(sky, c, smoothstep(0.0, 0.3, UV.y));
-	ALBEDO = mix(mix(c, veil_color, veil), melt_color, melt);
+	// The veil of fog over the painting, then its top melts into the sky
+	// behind it: the sky as it is seen, which the fog covers too (sky_seen),
+	// over a tall soft band so no edge shows where the two meet.
+	c = mix(c, veil_color, veil);
+	float fade = smoothstep(0.0, 0.42, UV.y);
+	c = mix(sky_seen, c, fade * fade * (3.0 - 2.0 * fade));
+	ALBEDO = mix(c, melt_color, melt);
 }
 "
 
@@ -180,6 +180,8 @@ func set_look(look: Dictionary) -> void:
 	_backdrop.set_shader_parameter("mix_ab", look.get("backdrop_mix", 0.0) if look.get("backdrop_b", look.backdrop) != look.backdrop else 0.0)
 	_backdrop.set_shader_parameter("veil", look.veil)
 	_backdrop.set_shader_parameter("veil_color", look.fog)
+	# The sky is drawn under the fog, so it shows the fog's colour.
+	_backdrop.set_shader_parameter("sky_seen", look.fog)
 	_water.set_shader_parameter("backdrop", _texture(look.backdrop))
 	_water.set_shader_parameter("deep", look.water_deep)
 	_water.set_shader_parameter("far_colour", look.water_far)

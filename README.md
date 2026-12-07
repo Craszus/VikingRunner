@@ -103,6 +103,13 @@ Nytt i v0.20.0:
 - **App-ikon:** vikinghodet på fjordblå bakgrunn, med adaptive lag for Android (`tools/make_app_icon.py`).
 - **Oppstartskjerm:** et malt fjordbilde med logoen, som glir over i startmenyen.
 
+Nytt i v0.21.0:
+- **Torvtak med tekstur:** husene har gress og mose på taket i stedet for flat grønnfarge, mørkere ved takskjegget og lysere mot mønet.
+- **Mykere kryss:** der stien deler seg, glir teksturen jevnt over, og gresset vokser gradvis inn mellom stiene. Ingen harde trekanter lenger.
+- **Dis og himmel:** den malte horisonten går mykt over i himmelen, uten synlig kant.
+- **Start i løp:** det er vei bak startpunktet, så du ser ikke under banen. Løpet tones inn fra svart.
+- **Kortere immunitet:** skjoldet etter å fortsette varer 1,5 s, startskjoldet 2/4/6 s, og blinkingen etter treff i 2D-delene 0,8 s.
+
 ## Oppdatering
 Spillet sjekker GitHub ved oppstart (siste release). Finnes det en nyere versjon, dukker knappen «Ny versjon … – oppdater» opp nederst ved start av et løp og når løpet er over. Trykk på den, så lastes den nye versjonen ned inne i spillet (med en grønn fremdriftslinje over knappen), og Androids installasjon åpnes av seg selv: ett trykk på «Installer», så er den lagt over den gamle (data beholdes). Første gang ber Android deg tillate at Viking Runner installerer apper. På Windows åpnes nedlastingssiden i stedet. Versjonen som kjører, står nederst til venstre. Ved ny versjon bumpes `config/version` i `project.godot` sammen med `version/code` og `version/name` i `export_presets.cfg`.
 

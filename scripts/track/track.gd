@@ -35,6 +35,7 @@ const PLAN_AHEAD := 3
 const LAYOUT_DIR := "res://config/chunk_layouts/"
 ## Seconds before a bridge or merge at which the player is moved over.
 const MOVE_LEAD := 0.4
+const LEAD_IN := 40.0 ## m of road built behind the start (one straight)
 
 var forced_obstacle := "" ## debug: only place this obstacle
 var forced_kind := "" ## debug: spawn this kind (with straights between)
@@ -98,6 +99,10 @@ func setup(game_tuning: GameTuning, seed_value: int, start_envs: Array = []) -> 
 	_prebuild()
 	if layouts.straight.is_empty():
 		push_error("No chunk layouts in " + LAYOUT_DIR)
+	# A stretch of road behind where the run starts, so the camera behind the
+	# player never looks past its end into nothing.
+	_next_s = -LEAD_IN
+	_next_transform = Transform3D(Basis.IDENTITY, Vector3(0.0, 0.0, LEAD_IN))
 	_starting = true
 	update(0.0, tuning.start_speed)
 	_starting = false

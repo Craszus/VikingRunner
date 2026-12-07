@@ -38,6 +38,8 @@ const SHADER := "
 shader_type spatial;
 render_mode diffuse_toon, specular_disabled;
 uniform sampler2D wood : source_color, filter_linear_mipmap_anisotropic, repeat_enable;
+uniform sampler2DArray layers : source_color, filter_linear_mipmap, repeat_enable;
+uniform float grass_layer = 3.0;
 //FADE_UNIFORMS
 // Deck planks only (the copy's custom w is 1): where on the plank, and its
 // half size, in metres. Zero for everything else.
@@ -45,8 +47,10 @@ varying vec4 plank;
 // Fire and embers (UV.y under 0.02 in the models): they light up by
 // themselves, and UV.x says how much the flame flickers sideways there.
 varying float fire;
+varying float roof_y; // height in the piece itself (house turf)
 void vertex() {
 	//FADE_VERTEX
+	roof_y = VERTEX.y;
 	fire = step(UV.y, 0.02);
 	if (fire > 0.5) {
 		float t = TIME * 9.0 + MODEL_MATRIX[3].x * 3.0 + MODEL_MATRIX[3].z * 2.0;
@@ -61,6 +65,22 @@ void vertex() {
 }
 void fragment() {
 	//FADE_FRAGMENT
+	if (UV.y > 2.5) {
+		// The turf of a roof (TrackArt._mark_turf): the grass of the ground,
+		// lumpy and tufted, darker and damper down at the eaves, the light
+		// catching it towards the ridge, in patches sun-dried or lush.
+		vec2 q = UV - vec2(0.0, 3.0);
+		vec4 g = texture(layers, vec3(q, grass_layer));
+		vec4 h = texture(layers, vec3(q * 0.37 + vec2(0.31, 0.17), grass_layer));
+		vec3 tint = pow(COLOR.rgb, vec3(2.2));
+		vec3 t = g.rgb * (0.42 + 3.0 * tint);
+		float lump = g.a * 0.6 + h.a * 0.4;
+		t *= 0.72 + 0.5 * lump;
+		t = mix(t, t * vec3(1.25, 1.12, 0.7), smoothstep(0.55, 0.8, h.g) * 0.5);
+		t *= mix(0.55, 1.12, smoothstep(2.1, 4.6, roof_y));
+		ALBEDO = t;
+		ROUGHNESS = 1.0;
+	} else {
 	// Colours are stored as sRGB numbers.
 	vec3 c = texture(wood, UV).rgb * pow(COLOR.rgb, vec3(2.2));
 	// Weathered: a little of the colour gone, as in the reference pictures.
@@ -71,6 +91,7 @@ void fragment() {
 	ALBEDO = mix(c, vec3(0.012, 0.01, 0.012), nail * 0.9);
 	ROUGHNESS = 1.0;
 	EMISSION = c * fire * 1.3;
+	}
 }
 "
 
@@ -445,6 +466,8 @@ static func material(far := false, solid := false) -> ShaderMaterial:
 			m.set_shader_parameter("air", AIR)
 		else:
 			m.set_shader_parameter("wood", load("res://textures/track_wood.png"))
+			m.set_shader_parameter("layers", load("res://textures/env/ground_layers.png"))
+			m.set_shader_parameter("grass_layer", Envs.layer("grass"))
 		_materials[far] = m
 	return _materials[far]
 
@@ -459,7 +482,10 @@ static func mesh(name: String, far := false) -> Mesh:
 		var found: MeshInstance3D = scene.find_children("*", "MeshInstance3D", true, false)[0]
 		var source := found.mesh
 		var copy := ArrayMesh.new()
-		copy.add_surface_from_arrays(Mesh.PRIMITIVE_TRIANGLES, source.surface_get_arrays(0))
+		var arrays := source.surface_get_arrays(0)
+		if name == "house":
+			_mark_turf(arrays)
+		copy.add_surface_from_arrays(Mesh.PRIMITIVE_TRIANGLES, arrays)
 		if FOLIAGE.has(name):
 			copy.surface_set_material(0, foliage_material())
 		elif STONE.has(name) and not far:
@@ -469,6 +495,26 @@ static func mesh(name: String, far := false) -> Mesh:
 		scene.free()
 		_meshes[key] = copy
 	return _meshes[key]
+
+
+## The turf of a house's roof (green in the vertex colour, up on the roof)
+## gets UVs of its own, over TURF_V, in metres along and across the roof:
+## SHADER paints it with the grass of the ground, not flat.
+const TURF_V := 3.0 ## UV.y of roof turf starts here (wood stays under 1)
+static func _mark_turf(arrays: Array) -> void:
+	var verts: PackedVector3Array = arrays[Mesh.ARRAY_VERTEX]
+	var colours: PackedColorArray = arrays[Mesh.ARRAY_COLOR]
+	var uvs: PackedVector2Array = arrays[Mesh.ARRAY_TEX_UV]
+	if colours.is_empty() or uvs.is_empty():
+		return
+	for i in verts.size():
+		var c := colours[i]
+		var v := verts[i]
+		if v.y > 1.9 and c.g >= c.r * 0.92 and c.g > c.b * 1.3:
+			# Across the roof: the way up the slope, measured on the slope.
+			var up := absf(v.z) * 1.25
+			uvs[i] = Vector2(v.x * 0.42, TURF_V + up * 0.42)
+	arrays[Mesh.ARRAY_TEX_UV] = uvs
 
 
 ## One copy of a piece, as a node.

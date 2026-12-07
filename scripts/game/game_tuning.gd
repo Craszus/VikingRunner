@@ -86,7 +86,7 @@ func speed_share(time: float) -> float:
 @export_group("Continue")
 @export var continue_price := 100 ## coins for the first continue in a run (about a minute of coins)
 @export var continue_price_growth := 2.0 ## each further continue in the same run costs this much more
-@export var continue_shield := 3.0 ## s you pass through everything after continuing
+@export var continue_shield := 1.5 ## s you pass through everything after continuing
 @export var continue_countdown := 3.0 ## s of 3-2-1 before the run goes on
 
 @export_group("Platformer")
@@ -102,7 +102,7 @@ func speed_share(time: float) -> float:
 @export var pf_climb_speed := 4.0 ## m/s on ladders and ropes
 @export var pf_push_speed := 2.5 ## m/s while pushing a crate
 @export var pf_hearts := 3
-@export var pf_hurt_time := 1.2 ## s you blink and cannot be hurt after a hit
+@export var pf_hurt_time := 0.8 ## s you blink and cannot be hurt after a hit
 @export var pf_enemy_speed := 1.5 ## m/s
 @export var pf_attack_time := 0.3 ## s an axe swing lasts
 @export var pf_camera_distance := 14.0 ## m from the play plane

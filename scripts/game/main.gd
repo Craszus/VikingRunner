@@ -154,6 +154,8 @@ func _ready() -> void:
 	if DisplayServer.get_name() != "headless" and not Settings.skip_menu:
 		state = "menu"
 		menus.show_start()
+	elif Settings.skip_menu:
+		_fade_in()
 	Settings.skip_menu = false
 	run.shield_left = Settings.start_shield()
 	debug_panel.setup(self)
@@ -234,6 +236,25 @@ func _start_run() -> void:
 	Sound.music("run")
 	input.clear()
 	state = "running"
+	_fade_in()
+
+
+## The run comes up out of black, already running.
+func _fade_in() -> void:
+	if DisplayServer.get_name() == "headless":
+		return
+	var layer := CanvasLayer.new()
+	layer.layer = 90
+	var black := ColorRect.new()
+	black.color = Color(0.02, 0.03, 0.04)
+	black.set_anchors_preset(Control.PRESET_FULL_RECT)
+	black.mouse_filter = Control.MOUSE_FILTER_IGNORE
+	layer.add_child(black)
+	add_child(layer)
+	var tween := black.create_tween()
+	tween.tween_interval(0.08)
+	tween.tween_property(black, "color:a", 0.0, 0.7).set_trans(Tween.TRANS_SINE).set_ease(Tween.EASE_OUT)
+	tween.tween_callback(layer.queue_free)
 
 
 ## Opens the chapter of the environment the run has come to (Chapters), the

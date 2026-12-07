@@ -574,11 +574,18 @@ static func _terrain_row(spec: Spec, entry: Array, verts: PackedVector3Array, uv
 		var half := spec.half_at(o, side)
 		var p: Array = spec.profile(o, side)
 		var part: Array = []
+		var shift := 0.0
 		if apart > 0.0:
+			# Two paths. While they still overlap the textures are laid by how
+			# far out from the middle of the fork (so they are not squeezed into
+			# the sliver between the two); once apart, by how far from the middle
+			# of each path, so its worn track follows it.
 			var inner := maxf(apart - 3.75, 0.0)
-			part.append([inner, 0.0, path_code if inner < 0.4 else lerpf(0.5, path_code, EDGE), 1.0, -3.75])
-			part.append([apart, 0.0, path_code, 1.0, 0.0])
-			part.append([apart + 3.75, 0.0, lerpf(0.5, path_code, EDGE), 1.0, 3.75])
+			var parted := smoothstep(0.0, 3.0, inner)
+			shift = apart * parted
+			part.append([inner, 0.0, lerpf(path_code, lerpf(0.5, path_code, EDGE), parted), 1.0, inner - shift])
+			part.append([apart, 0.0, path_code, 1.0, apart - shift])
+			part.append([apart + 3.75, 0.0, lerpf(0.5, path_code, EDGE), 1.0, apart + 3.75 - shift])
 			half = apart + 3.75
 		else:
 			part.append([half * 0.3, 0.0, path_code, 1.0, half * 0.3])
@@ -586,7 +593,7 @@ static func _terrain_row(spec: Spec, entry: Array, verts: PackedVector3Array, uv
 			part.append([half, 0.0, lerpf(0.5, path_code, EDGE), 1.0, half])
 		# The textures are laid over the land by the way along its slope, not
 		# by how far out it is, so they are not drawn out on a rock wall.
-		var lateral := half
+		var lateral := half - shift
 		var before := Vector2.ZERO
 		for k in D.size():
 			var code: float = 0.5 - 0.5 * p[1][k]
@@ -606,8 +613,9 @@ static func _terrain_row(spec: Spec, entry: Array, verts: PackedVector3Array, uv
 			part.reverse()
 			for c: Array in part:
 				row.append([-c[0], c[1], c[2], c[3], -c[4]])
-			var mid_code := path_code if apart < 4.0 else 0.5
-			row.append([0.0, 0.0, mid_code, 1.0, -apart])
+			# The land between two paths grows in from the middle as they part.
+			var mid_code := lerpf(path_code, 0.5, smoothstep(3.75, 7.0, apart))
+			row.append([0.0, 0.0, mid_code, 1.0, 0.0])
 		else:
 			row.append_array(part)
 	for c: Array in row:
