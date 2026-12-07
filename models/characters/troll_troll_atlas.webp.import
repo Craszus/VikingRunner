@@ -2,19 +2,19 @@
 
 importer="texture"
 type="CompressedTexture2D"
-uid="uid://cm1yda6cuplf3"
-path="res://.godot/imported/troll_Image_0.png-d244b2c7ca88c6fed6dabcf2b5362e81.ctex"
+uid="uid://dwcr85248osk"
+path="res://.godot/imported/troll_troll_atlas.webp-faf1f3027cf9d03bb4eab192ecb0a82b.ctex"
 metadata={
 "vram_texture": false
 }
 generator_parameters={
-"md5": "0c8183c5cd4ae8374deed651e00a3005"
+"md5": "dad41fa95433fd1c7ae6fed2e67f3c06"
 }
 
 [deps]
 
-source_file="res://models/characters/troll_Image_0.png"
-dest_files=["res://.godot/imported/troll_Image_0.png-d244b2c7ca88c6fed6dabcf2b5362e81.ctex"]
+source_file="res://models/characters/troll_troll_atlas.webp"
+dest_files=["res://.godot/imported/troll_troll_atlas.webp-faf1f3027cf9d03bb4eab192ecb0a82b.ctex"]
 
 [params]
 

@@ -39,6 +39,29 @@ global uniform float pf_shown;
 varying vec2 lm;
 varying vec4 extra; // haze, share of the fire light, sway, layer
 varying float reach; // less of the fires' light the further from the play plane
+varying float fade; // things that come and go (MOVE): 0 at the ends of their way
+"""
+
+## The life of the background (PfBatch.move), for the bands that have it:
+## a quad goes along its velocity CUSTOM1.xy for CUSTOM1.z seconds from its
+## phase CUSTOM1.w, back to the start again, fading in and out at the ends;
+## it wobbles by CUSTOM2.xy at CUSTOM2.z radians a second, and steps through
+## floor(CUSTOM2.w) frames of its picture, fract(CUSTOM2.w) of the uv apart.
+const MOVE := """
+	fade = 1.0;
+	vec4 go = CUSTOM1;
+	vec4 wob = CUSTOM2;
+	float beat = TIME * wob.z + go.w * 6.2832;
+	VERTEX.xy += wob.xy * vec2(sin(beat), cos(beat * 0.77));
+	if (go.z > 0.0) {
+		float k = fract(TIME / go.z + go.w);
+		VERTEX.xy += go.xy * ((k - 0.5) * go.z);
+		fade = sin(3.14159 * k);
+	}
+	float frames = floor(wob.w);
+	if (frames > 1.0) {
+		UV.x += floor(mod(TIME * 9.0 + go.w * 97.0, frames)) * fract(wob.w);
+	}
 """
 
 ## Solid and cut-out paint: the painting, tinted, lit by the light map
@@ -49,6 +72,7 @@ void vertex() {
 	lm = vec2(VERTEX.x, level_size.y - VERTEX.y) / level_size;
 	reach = CUSTOM0.y / (1.0 + 0.035 * VERTEX.z * VERTEX.z);
 	VERTEX.x += sin(TIME * 1.7 + VERTEX.x * 0.9 + VERTEX.y * 0.7) * CUSTOM0.z * 0.5;
+	MOVING
 }
 void fragment() {
 	vec4 t = SAMPLE;
@@ -66,13 +90,14 @@ void vertex() {
 	extra = CUSTOM0;
 	VERTEX.x += sin(TIME * 7.0 + VERTEX.x * 3.1) * CUSTOM0.z * 0.5;
 	VERTEX.y += sin(TIME * 9.0 + VERTEX.x * 4.7) * CUSTOM0.z * 0.35;
+	MOVING
 }
 void fragment() {
 	vec4 lit = texture(paint, UV);
 	vec3 t = lit.rgb * lit.a;
 	float beat = 1.0 + extra.y * 0.22 * sin(TIME * 10.0 + extra.w * 40.0) * sin(TIME * 23.0 + extra.w * 17.0);
 	// (Light shows over anything: it comes last and goes first.)
-	ALBEDO = t * COLOR.rgb * 2.0 * COLOR.a * fire_gain * beat * (1.0 - extra.x) * pf_shown * pf_shown * pf_shown;
+	ALBEDO = t * COLOR.rgb * 2.0 * COLOR.a * fire_gain * beat * (1.0 - extra.x) * pf_shown * pf_shown * pf_shown * fade;
 }
 """
 
@@ -84,6 +109,7 @@ varying vec2 hit;
 varying float side_on;
 void vertex() {
 	extra = CUSTOM0;
+	fade = 1.0;
 	mat4 inv = inverse(MODEL_MATRIX);
 	vec3 eye = (inv * vec4(CAMERA_POSITION_WORLD, 1.0)).xyz;
 	vec3 dir = (inv * vec4(-INV_VIEW_MATRIX[2].xyz, 0.0)).xyz; // the way the camera looks
@@ -121,6 +147,12 @@ var tint := Color(0.5, 0.5, 0.5, 1.0) ## colour times two; alpha is how solid
 var haze := 0.0 ## 0: clear, 1: lost in the haze
 var lit := 1.0 ## the share of the fire light it takes
 var sway := 0.0 ## m the top (hanging: the bottom) moves in the wind
+## The next quads' motion (see move()); zero: they stay put.
+var motion := Vector4.ZERO
+var wobble := Vector4.ZERO
+## Whether there is life in the background at all (off on the Lav setting).
+var life := true
+var _moves: Array[PackedFloat32Array] = [] ## CUSTOM1 then CUSTOM2, per vertex
 var _count := 0
 
 
@@ -131,6 +163,8 @@ func _init(size: Vector2) -> void:
 		_uvs.append(PackedVector2Array())
 		_cols.append(PackedColorArray())
 		_extras.append(PackedByteArray())
+		_moves.append(PackedFloat32Array())
+	life = Graphics.life
 
 
 ## Sets how the next quads are painted. `bright` 1 leaves the paint as it is.
@@ -139,6 +173,24 @@ func style(bright := 1.0, haze_now := 0.0, lit_now := 1.0, colour := Color.WHITE
 	haze = haze_now
 	lit = lit_now
 	sway = 0.0
+	motion = Vector4.ZERO
+	wobble = Vector4.ZERO
+
+
+## Sets the motion of the next quads (only in the bands that move:
+## BACK, PLAY, FIRE_BACK, FIRE): `velocity` m/s for `period` s (0: they do
+## not travel) from `phase` (0..1), fading in and out at the ends of the way;
+## a wobble of `wobble_by` m at `rate` rad/s; `frames` pictures side by side,
+## each `frame_w` of the uv (PfAtlas.uv) wide, flapping.
+func move(velocity: Vector2, period: float, phase: float, wobble_by := Vector2.ZERO, rate := 1.0, frames := 1,
+		frame_w := 0.0) -> void:
+	motion = Vector4(velocity.x, velocity.y, period, phase)
+	wobble = Vector4(wobble_by.x, wobble_by.y, rate, float(frames) + clampf(frame_w, 0.0, 0.999) if frames > 1 else 0.0)
+
+
+## Whether a band's quads can move.
+static func moves(band: int) -> bool:
+	return band == BACK or band == PLAY or band == FIRE_BACK or band == FIRE
 
 
 ## The band for a cut-out at depth z.
@@ -175,6 +227,10 @@ func quad(band: int, a: Vector3, b: Vector3, c: Vector3, d: Vector3, uv: Rect2, 
 		e.append(clampi(roundi(lit * 255.0), 0, 255))
 		e.append(clampi(roundi(sway * float(corner[3]) * 2.0 * 255.0), 0, 255))
 		e.append(layer)
+	if moves(band):
+		var m := _moves[band]
+		for corner in 6:
+			m.append_array([motion.x, motion.y, motion.z, motion.w, wobble.x, wobble.y, wobble.z, wobble.w])
 
 
 ## A cut-out from the atlas standing upright, facing the camera: `rect` in
@@ -423,7 +479,7 @@ func _bake_open(data: PackedByteArray, level: PlatformLevel, w: int, h: int) -> 
 			if cy - last <= 4:
 				near[cx * lh + cy] = 1
 			var c := level.at(cx, cy)
-			if c == "#" or c == "B" or c == "=" or c == "H" or c == "C":
+			if c == "#" or c == "B" or c == "=" or c == "H" or c == "C" or c == "D" or c == "E":
 				last = cy
 	for cy in lh:
 		for cx in lw:
@@ -529,9 +585,23 @@ func _commit_band(root: Node3D, band: int, map: ImageTexture, look: Dictionary) 
 	arrays[Mesh.ARRAY_TEX_UV] = _uvs[band]
 	arrays[Mesh.ARRAY_COLOR] = _cols[band]
 	arrays[Mesh.ARRAY_CUSTOM0] = _extras[band]
+	var format := Mesh.ARRAY_CUSTOM_RGBA8_UNORM << Mesh.ARRAY_FORMAT_CUSTOM0_SHIFT
+	if moves(band):
+		var m := _moves[band]
+		var one := PackedFloat32Array()
+		var two := PackedFloat32Array()
+		one.resize(m.size() / 2)
+		two.resize(m.size() / 2)
+		for i in m.size() / 8:
+			for c in 4:
+				one[i * 4 + c] = m[i * 8 + c]
+				two[i * 4 + c] = m[i * 8 + 4 + c]
+		arrays[Mesh.ARRAY_CUSTOM1] = one
+		arrays[Mesh.ARRAY_CUSTOM2] = two
+		format |= (Mesh.ARRAY_CUSTOM_RGBA_FLOAT << Mesh.ARRAY_FORMAT_CUSTOM1_SHIFT) \
+			| (Mesh.ARRAY_CUSTOM_RGBA_FLOAT << Mesh.ARRAY_FORMAT_CUSTOM2_SHIFT)
 	var mesh := ArrayMesh.new()
-	mesh.add_surface_from_arrays(Mesh.PRIMITIVE_TRIANGLES, arrays, [], {},
-		Mesh.ARRAY_CUSTOM_RGBA8_UNORM << Mesh.ARRAY_FORMAT_CUSTOM0_SHIFT)
+	mesh.add_surface_from_arrays(Mesh.PRIMITIVE_TRIANGLES, arrays, [], {}, format)
 	var m := ShaderMaterial.new()
 	m.shader = _shader(band)
 	m.render_priority = [0, 0, 0, -4, -3, -2, -1, 2][band]
@@ -565,6 +635,10 @@ func _sort(band: int) -> void:
 	var nt := PackedVector2Array()
 	var nk := PackedColorArray()
 	var ne := PackedByteArray()
+	var m := _moves[band]
+	var nm := PackedFloat32Array()
+	nm.resize(m.size())
+	var moving := not m.is_empty()
 	nv.resize(v.size())
 	nt.resize(v.size())
 	nk.resize(v.size())
@@ -580,10 +654,15 @@ func _sort(band: int) -> void:
 			nk[n * 6 + j] = k[i * 6 + j]
 			for c in 4:
 				ne[(n * 6 + j) * 4 + c] = e[(i * 6 + j) * 4 + c]
+			if moving:
+				for c in 8:
+					nm[(n * 6 + j) * 8 + c] = m[(i * 6 + j) * 8 + c]
 	_verts[band] = nv
 	_uvs[band] = nt
 	_cols[band] = nk
 	_extras[band] = ne
+	if moving:
+		_moves[band] = nm
 
 
 static func _shader(band: int) -> Shader:
@@ -595,6 +674,7 @@ static func _shader(band: int) -> Shader:
 		var sample := "texture(paint, UV)"
 		var alpha := "ALPHA = t.a * COLOR.a * pf_shown;"
 		var shown := ""
+		var moving := ""
 		match band:
 			TILES:
 				sampler = "sampler2DArray"
@@ -612,14 +692,17 @@ static func _shader(band: int) -> Shader:
 				shown = SHOWN_SOLID
 			BACK, PLAY:
 				modes += ", blend_mix, depth_draw_never"
+				moving = MOVE
+				alpha = "ALPHA = t.a * COLOR.a * pf_shown * fade;"
 			FIRE_BACK, FIRE:
 				code = LIGHT
 				modes += ", blend_add, depth_draw_never"
+				moving = MOVE
 			FRONT:
 				code = FRONT_PAINT
 				modes += ", blend_mix, depth_draw_never"
 		var shader := Shader.new()
 		shader.code = code.replace("MODES", modes).replace("SAMPLER", sampler).replace("FILTER", filter) \
-				.replace("SAMPLE", sample).replace("ALPHA_OUT", alpha).replace("SHOWN", shown)
+				.replace("SAMPLE", sample).replace("ALPHA_OUT", alpha).replace("SHOWN", shown).replace("MOVING", moving)
 		_shaders[band] = shader
 	return _shaders[band]

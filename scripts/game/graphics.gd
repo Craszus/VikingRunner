@@ -6,7 +6,9 @@ class_name Graphics
 ##            of the screen's size, under half of the small plants and stones
 ##            beside the path, a third of the grass tufts (drawn less far
 ##            off) and half of the animals; the path's surfaces
-##            are mixed the cheaper way, without puddles (GroundArt.SHADER).
+##            are mixed the cheaper way, without puddles (GroundArt.SHADER);
+##            in the 2D sections no life in the background (birds, leaves,
+##            embers, smoke: PfBatch.life).
 ##   Middels  what the game has always used on a phone: MSAA 2x, sun shadows
 ##            to 35 m, glow, full size, everything beside the path.
 ##   Høy      MSAA 4x, softer sun shadows to 60 m on a larger shadow map.
@@ -19,11 +21,12 @@ const HIGH := 2
 const NAMES: PackedStringArray = ["LAV", "MIDDELS", "HØY"]
 const LEVELS: Array[Dictionary] = [
 	{"msaa": Viewport.MSAA_DISABLED, "scale": 0.75, "shadows": false, "shadow_far": 35.0, "glow": false,
-		"clutter": 0.45, "tufts": 0.3, "fauna": 0.5, "ground_detail": false},
+		"clutter": 0.45, "tufts": 0.3, "fauna": 0.5, "ground_detail": false,
+		"life": false},
 	{"msaa": Viewport.MSAA_2X, "scale": 1.0, "shadows": true, "shadow_far": 35.0, "glow": true,
-		"clutter": 1.0, "tufts": 1.0, "fauna": 1.0, "ground_detail": true},
+		"clutter": 1.0, "tufts": 1.0, "fauna": 1.0, "ground_detail": true, "life": true},
 	{"msaa": Viewport.MSAA_4X, "scale": 1.0, "shadows": true, "shadow_far": 60.0, "glow": true,
-		"clutter": 1.0, "tufts": 1.0, "fauna": 1.0, "ground_detail": true},
+		"clutter": 1.0, "tufts": 1.0, "fauna": 1.0, "ground_detail": true, "life": true},
 ]
 
 ## Share of the small things beside the path (GroundArt) and of the animals
@@ -32,6 +35,9 @@ static var clutter := 1.0
 ## Share of the grass tufts along the path that are placed (GroundArt, tufts).
 static var tufts := 1.0
 static var fauna := 1.0
+## Whether the 2D sections' backgrounds have life in them (PfBatch.life).
+## Read when a section is built.
+static var life := true
 
 
 static func level() -> Dictionary:
@@ -45,6 +51,7 @@ static func apply(viewport: Viewport, sun: DirectionalLight3D = null, env: Envir
 	clutter = data.clutter
 	tufts = data.tufts
 	fauna = data.fauna
+	life = data.life
 	GroundArt.set_detail(data.ground_detail)
 	if viewport != null:
 		viewport.msaa_3d = data.msaa

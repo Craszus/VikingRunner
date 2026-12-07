@@ -706,6 +706,7 @@ static func _hearth(root: Node3D, b: PfBatch, cell: Vector2i, brazier := false) 
 		# An iron bowl of fire on three legs.
 		b.stand("brazier", foot, 1.05, -0.7)
 		_flame(b, "fire", foot + Vector2(0.0, 0.8), 1.2, -0.68, 1.4)
+		_embers(b, foot + Vector2(0.0, 1.5), -0.66, 6, 0.5)
 		b.light(Vector2(foot.x, foot.y + 1.3), 8.0, 1.3)
 		_lamp(root, Vector3(foot.x, foot.y + 1.6, 1.0), Color(1.0, 0.6, 0.3), 8.0, 1.8)
 		return
@@ -713,8 +714,10 @@ static func _hearth(root: Node3D, b: PfBatch, cell: Vector2i, brazier := false) 
 	b.style(1.0, 0.0, 1.0, Color(1.0, 0.8, 0.5), 0.7)
 	b.sprite("hearth_glow", Rect2(foot.x - width * 0.5, foot.y, width, 0.95), -0.69, PfBatch.FIRE)
 	_flame(b, "fire", foot + Vector2(0.0, 0.3), 1.5, -0.68, 1.5)
-	# Smoke rising, thinner as it goes.
-	for i in 5:
+	_embers(b, foot + Vector2(0.0, 1.2), -0.66, 8, 0.6, 1.8)
+	# Smoke rising, thinner as it goes (moving where there is life).
+	_smoke(b, foot + Vector2(0.0, 1.4), -1.0, Color(0.5, 0.4, 0.3), 0.09, 2.4, 7, 0.12, 1.2, PfBatch.FIRE_BACK)
+	for i in (0 if b.life else 5):
 		# (Added to the picture, like the fire: smoke with the light in it.)
 		b.style(1.0, 0.0, 0.0, Color(0.5, 0.4, 0.3), 0.1 - i * 0.015)
 		b.sway = 0.25 + i * 0.12
@@ -749,6 +752,7 @@ static func _torch(root: Node3D, b: PfBatch, level: PlatformLevel, cell: Vector2
 	b.style(1.0)
 	b.sprite("torch", Rect2(x - 0.3, y, 0.55, 0.85), -1.05)
 	_flame(b, "flame", Vector2(x - 0.12, y + 0.72), 0.62, -1.04)
+	_embers(b, Vector2(x - 0.12, y + 1.1), -1.03, 2, 0.15, 0.9)
 	b.light(Vector2(x, y + 0.9), 6.5, 1.0)
 	_lamp(root, Vector3(x, y + 1.0, 0.5), Color(1.0, 0.65, 0.35), 5.0, 1.0)
 
@@ -756,7 +760,7 @@ static func _torch(root: Node3D, b: PfBatch, level: PlatformLevel, cell: Vector2
 ## The far painting, in mirrored copies side by side at depth z, `height` m
 ## tall from y0, wide enough for every place the camera can stand.
 static func _backdrop(b: PfBatch, level: PlatformLevel, z: float, y0: float, height: float, haze: float,
-		bright := 1.0) -> void:
+		bright := 1.0, sky := 0.0) -> void:
 	var width := height * 2048.0 / 768.0
 	var reach := 10.0 * (14.0 - z) / 14.0 + 2.0
 	var x := -reach
@@ -768,15 +772,172 @@ static func _backdrop(b: PfBatch, level: PlatformLevel, z: float, y0: float, hei
 			Vector3(x, y0 + height, z), Rect2(u0, 0.002, 1.0 - 2.0 * u0, 0.996), 0)
 		x += width
 		flip = not flip
+	if sky > 0.0:
+		# Over its top edge (seen when the phone is upright), the painting's
+		# sky fades into the plain sky above it.
+		var colour: Color = THEMES[level.theme].sky
+		var top := y0 + height
+		b.style(1.0, 0.0, 0.0, Color(colour.r * 1.05, colour.g * 1.05, colour.b * 1.05))
+		b.sprite("fade", Rect2(-reach, top - 7.0, level.width + reach * 2.0, 7.0), z + 0.3, PfBatch.BACK, false, 0.0,
+			Rect2(0.0, 1.0, 1.0, -1.0))
+		b.sprite("white", Rect2(-reach, top, level.width + reach * 2.0, sky), z + 0.3, PfBatch.BACK)
 
 
 ## A bank of fog (or smoke) drifting at depth z.
 static func _mist(b: PfBatch, at: Vector2, size: Vector2, z: float, colour: Color, alpha: float, flip := false) -> void:
 	b.style(1.0, 0.0, 0.25, colour, alpha)
 	b.sway = 0.5
+	if b.life:
+		# Drifting slowly to and fro, each bank in its own time.
+		b.move(Vector2.ZERO, 0.0, fposmod(at.x * 0.137 + z * 0.31, 1.0), Vector2(size.x * 0.06, size.y * 0.04),
+			0.09 + fposmod(at.x * 0.05, 0.06))
 	b.sprite("mist", Rect2(at.x - size.x * 0.5, at.y - size.y * 0.5, size.x, size.y), z, -1, flip, 0.0,
 		Rect2(0.0, 0.0, 1.0, 1.0), 1.0, 0.7)
 	b.sway = 0.0
+
+
+# --- The life of the background ----------------------------------------------
+# Things that move by themselves (PfBatch.move): drawn in the bands that are
+# there anyway, so they cost no draw calls, only a few quads. None of it on
+# the Lav setting (PfBatch.life).
+
+## A flock of `count` birds around `at` at depth z, flying `speed` m/s
+## (minus: to the left) across `reach` m, then round again; `colour` dark
+## for ravens, light for gulls; `size` m tall a bird.
+static func _flock(b: PfBatch, rng: RandomNumberGenerator, at: Vector2, z: float, count: int, colour: Color,
+		haze: float, size := 0.7, speed := 2.2, reach := 90.0) -> void:
+	if not b.life:
+		return
+	var frame := PfAtlas.uv("bird").size.x / 3.0
+	var period := reach / absf(speed)
+	var phase := rng.randf()
+	for i in count:
+		var s := size * rng.randf_range(0.8, 1.15)
+		var p := at + Vector2(rng.randf_range(-2.5, 2.5), rng.randf_range(-1.0, 1.0)) * size * 2.0
+		b.style(1.0, haze, 0.0, colour, 1.0)
+		b.move(Vector2(speed, speed * rng.randf_range(-0.04, 0.04)), period, phase + rng.randf_range(0.0, 0.012),
+			Vector2(0.1, 0.18) * s, rng.randf_range(1.2, 2.2), 3, frame)
+		b.sprite("bird", Rect2(p.x - s, p.y, s * 2.0, s), z, PfBatch.BACK if z < PfBatch.BEHIND else PfBatch.PLAY,
+			speed > 0.0, 0.0, Rect2(0.0, 0.0, 1.0 / 3.0, 1.0))
+
+
+## Bats flitting about in the dark at depth z, round `at`.
+static func _bats(b: PfBatch, rng: RandomNumberGenerator, at: Vector2, z: float, count: int, haze: float) -> void:
+	if not b.life:
+		return
+	var frame := PfAtlas.uv("bat").size.x / 3.0
+	for i in count:
+		var speed := rng.randf_range(2.5, 4.0) * (1.0 if rng.randf() < 0.5 else -1.0)
+		var s := rng.randf_range(0.35, 0.5)
+		var p := at + Vector2(rng.randf_range(-6.0, 6.0), rng.randf_range(-1.5, 1.5))
+		b.style(1.0, haze, 0.0, Color(0.6, 0.6, 0.65), 1.0)
+		b.move(Vector2(speed, rng.randf_range(-0.2, 0.2)), 40.0 / absf(speed), rng.randf(), Vector2(0.5, 0.6),
+			rng.randf_range(2.0, 3.5), 3, frame)
+		b.sprite("bat", Rect2(p.x - s, p.y, s * 2.0, s), z, PfBatch.BACK if z < PfBatch.BEHIND else PfBatch.PLAY,
+			false, 0.0, Rect2(0.0, 0.0, 1.0 / 3.0, 1.0))
+
+
+## Sparks rising from a fire whose top is at `at`, at depth z.
+static func _embers(b: PfBatch, at: Vector2, z: float, count: int, spread := 0.3, rise := 1.4) -> void:
+	if not b.life:
+		return
+	var band := PfBatch.FIRE_BACK if z < PfBatch.BEHIND else PfBatch.FIRE
+	for i in count:
+		var k := fposmod(at.x * 0.731 + at.y * 0.17 + i * 0.381, 1.0)
+		var s := 0.06 + 0.05 * fposmod(k * 7.3, 1.0)
+		b.style(1.0, 0.0, 0.0, Color(1.0, 0.55 + 0.25 * k, 0.2), 0.9)
+		b.move(Vector2(0.15 * (k - 0.5), rise * (0.8 + 0.4 * k)), 1.6 + 1.4 * k, k, Vector2(spread * 0.5, 0.05),
+			2.0 + 3.0 * k)
+		b.sprite("glow", Rect2(at.x - s + (k - 0.5) * spread, at.y + rise * 0.8 - s, s * 2.0, s * 2.0), z + 0.005, band)
+
+
+## Smoke rising from `at` at depth z (a chimney, the hearth), drifting with
+## the wind; `alpha` how thick.
+static func _smoke(b: PfBatch, at: Vector2, z: float, colour: Color, alpha: float, size := 1.4, puffs := 5,
+		wind := 0.35, rise := 0.8, band := -1) -> void:
+	if not b.life:
+		return
+	var period := 6.0
+	for i in puffs:
+		var k := float(i) / puffs
+		var s := size * (0.8 + 0.4 * fposmod(k * 3.7 + at.x, 1.0))
+		b.style(1.0, 0.0, 0.0, colour, alpha)
+		b.sway = 0.3
+		b.move(Vector2(wind, rise), period, k + fposmod(at.x * 0.29, 1.0), Vector2(0.25, 0.1) * size, 0.8)
+		# (Its way is centred on where it is put: half of it up from the top.)
+		var mid := at + Vector2(wind, rise) * period * 0.5
+		b.sprite("mist", Rect2(mid.x - s * 0.5, mid.y - s * 0.4, s, s * 0.8), z, band, i % 2 == 1, 0.0,
+			Rect2(0.0, 0.0, 1.0, 1.0), 1.0, 0.6)
+	b.sway = 0.0
+
+
+## Leaves (or needles) falling and tumbling down across the level, in front
+## of the play plane and just behind it, about one every `every` m.
+static func _leaves(b: PfBatch, rng: RandomNumberGenerator, level: PlatformLevel, every := 4.0) -> void:
+	if not b.life:
+		return
+	var x := rng.randf_range(0.0, every)
+	while x < level.width + 4.0:
+		var z := rng.randf_range(-0.8, 0.6) if rng.randf() < 0.7 else rng.randf_range(-4.0, -1.2)
+		var s := rng.randf_range(0.16, 0.24)
+		var fall := rng.randf_range(0.7, 1.1)
+		var period := rng.randf_range(11.0, 16.0)
+		var tint: Color = [Color(1.0, 0.85, 0.6), Color(1.0, 1.0, 0.7), Color(0.85, 0.6, 0.45), Color(0.95, 0.95, 0.55)][
+			rng.randi_range(0, 3)]
+		b.style(1.0, 0.0 if z > -1.0 else 0.15, 0.3, tint, 1.0)
+		b.move(Vector2(fall * 0.55, -fall), period, rng.randf(), Vector2(0.45, 0.12), rng.randf_range(1.6, 2.6))
+		var y := rng.randf_range(3.0, level.height + 1.0)
+		b.sprite("leaf", Rect2(x, y, s * 1.07, s), z, -1, rng.randf() < 0.5, rng.randf_range(-1.0, 1.0))
+		x += rng.randf_range(every * 0.5, every * 1.5)
+
+
+## Motes of dust (or spores) floating in the air, lit: `colour` added.
+static func _motes(b: PfBatch, rng: RandomNumberGenerator, x0: float, x1: float, y0: float, y1: float, count: int,
+		colour: Color, alpha := 0.5) -> void:
+	if not b.life:
+		return
+	for i in count:
+		var z := rng.randf_range(-2.5, 0.4)
+		var s := rng.randf_range(0.04, 0.08)
+		b.style(1.0, 0.0, 0.0, colour, alpha)
+		b.move(Vector2(rng.randf_range(-0.15, 0.15), rng.randf_range(-0.05, 0.12)), rng.randf_range(10.0, 18.0),
+			rng.randf(), Vector2(0.5, 0.35), rng.randf_range(0.3, 0.7))
+		b.sprite("glow", Rect2(rng.randf_range(x0, x1), rng.randf_range(y0, y1), s * 2.0, s * 2.0), z,
+			PfBatch.FIRE_BACK if z < PfBatch.BEHIND else PfBatch.FIRE)
+
+
+## Clouds drifting slowly across the sky in front of the far painting.
+static func _clouds(b: PfBatch, rng: RandomNumberGenerator, level: PlatformLevel, z: float, y0: float, y1: float,
+		colour: Color, alpha: float) -> void:
+	if not b.life:
+		return
+	var x := -30.0
+	while x < level.width + 30.0:
+		var size := Vector2(rng.randf_range(18.0, 30.0), rng.randf_range(4.0, 7.0))
+		var speed := rng.randf_range(0.25, 0.45)
+		b.style(1.0, 0.0, 0.0, colour, alpha)
+		b.move(Vector2(speed, 0.0), 160.0, rng.randf(), Vector2(0.0, 0.3), 0.05)
+		b.sprite("mist", Rect2(x - size.x * 0.5, rng.randf_range(y0, y1), size.x, size.y), z, PfBatch.BACK,
+			rng.randf() < 0.5)
+		x += rng.randf_range(16.0, 26.0)
+
+
+## Water falling in streaks from `top` to `bottom` at x, `width` m wide, at
+## depth z, with spray at its foot.
+static func _falls(b: PfBatch, x: float, top: float, bottom: float, width: float, z: float, haze: float) -> void:
+	if not b.life:
+		return
+	var tall := top - bottom
+	var speed := 5.0
+	for i in 7:
+		var k := float(i) / 7.0
+		var sx := x + (fposmod(k * 3.3, 1.0) - 0.5) * width
+		var length := tall * 0.35
+		b.style(1.0, haze, 0.0, Color(1.0, 1.0, 1.0), 0.55)
+		b.move(Vector2(0.0, -speed), (tall + length) / speed, k, Vector2(0.03, 0.0), 3.0)
+		b.sprite("streak", Rect2(sx - width * 0.09, bottom + tall * 0.5 - length * 0.5, width * 0.18, length), z,
+			PfBatch.BACK if z < PfBatch.BEHIND else PfBatch.PLAY)
+	_smoke(b, Vector2(x, bottom - 0.6), z + 0.05, Color(1.0, 1.0, 1.0), 0.35, width * 2.2, 4, 0.2, 0.5)
 
 
 ## The highest ground under x (the top of the lowest solid run), or -99.
@@ -843,6 +1004,10 @@ static func _longhouse(b: PfBatch, level: PlatformLevel, rng: RandomNumberGenera
 		x += 9.0
 	b.style(0.9)
 	b.strip("edge_beam", -EDGE, w + EDGE, h - 1.0, 0.8, -1.22, -1, false)
+	# Dust floating in the warm air (its own dice, so the hall is laid out the same).
+	var more := RandomNumberGenerator.new()
+	more.seed = hash(level.name + "life")
+	_motes(b, more, 0.0, w, 1.5, h - 1.5, w / 2, Color(1.0, 0.75, 0.45), 0.35)
 	# The foreground: dark posts from the floor to the roof, which fade away
 	# in the middle of the screen, where you are.
 	x = rng.randf_range(5.0, 9.0)
@@ -869,7 +1034,12 @@ static func _outdoors(b: PfBatch, level: PlatformLevel, rng: RandomNumberGenerat
 	var t: Dictionary = THEMES[level.theme]
 	var w := level.width
 	var mist: Color = Color(0.88, 0.91, 0.93)
-	_backdrop(b, level, -42.0, -15.0, 44.0, 0.0, 1.0)
+	_backdrop(b, level, -42.0, -15.0, 44.0, 0.0, 1.0, 30.0)
+	# (The life and the extra layer have their own dice, so the rest is laid
+	# out as it always was.)
+	var more := RandomNumberGenerator.new()
+	more.seed = hash(level.name + "life")
+	_clouds(b, more, level, -38.0, 7.0, 19.0, Color(1.0, 0.98, 0.95), 0.4)
 	# Cliffs far off, rising out of the mist, a waterfall down some of them.
 	var x := -30.0
 	while x < w + 40.0:
@@ -878,17 +1048,35 @@ static func _outdoors(b: PfBatch, level: PlatformLevel, rng: RandomNumberGenerat
 		b.style(0.9, 0.66, 0.0)
 		b.stand("cliff_fall" if rng.randf() < 0.6 else "cliff", Vector2(x, -22.0), tall, -26.0, -1, rng.randf() < 0.5)
 		x += rng.randf_range(14.0, 26.0)
+	# Between them and the nearer cliffs: a ridge of forest, blue in the haze,
+	# its foot in the mist.
+	x = -24.0
+	while x < w + 30.0:
+		b.style(0.86, 0.6, 0.0)
+		b.stand(["spruce_a", "spruce_b", "spruce_c"][more.randi_range(0, 2)], Vector2(x, more.randf_range(-9.5, -7.5)),
+			more.randf_range(7.0, 11.0), -19.0, -1, more.randf() < 0.5)
+		x += more.randf_range(1.6, 3.4)
 	# Nearer: cliffs with houses and pines on them, and one bank of mist at their feet.
 	x = -14.0
 	while x < w + 22.0:
 		var tall := rng.randf_range(15.5, 20.5)
 		b.style(0.85, 0.5, 0.0)
-		b.stand("cliff_fall" if rng.randf() < 0.5 else "cliff", Vector2(x, -16.0), tall, -14.0, -1, rng.randf() < 0.5)
+		var falls := rng.randf() < 0.5
+		var flip := rng.randf() < 0.5
+		var wide := b.stand("cliff_fall" if falls else "cliff", Vector2(x, -16.0), tall, -14.0, -1, flip)
+		if falls:
+			# The painted waterfall, falling (where it lies in the picture).
+			var fx := x + wide * (0.5 - 0.17 if not flip else 0.17 - 0.5)
+			_falls(b, fx, -16.0 + tall * 0.78, -16.0 + tall * 0.06, wide * 0.07, -13.95, 0.45)
 		x += rng.randf_range(12.0, 22.0)
 	x = -10.0
 	while x < w + 30.0:
 		_mist(b, Vector2(x, rng.randf_range(-6.5, -3.5)), Vector2(44.0, 9.0), -11.0, mist, 0.55, rng.randf() < 0.5)
 		x += 30.0
+	# Birds, far off: ravens, now and then a flock of them.
+	for i in maxi(3, w / 22):
+		_flock(b, more, Vector2(more.randf_range(0.0, w), more.randf_range(7.0, 13.0)), more.randf_range(-20.0, -12.0),
+			more.randi_range(3, 6), Color(0.12, 0.11, 0.13), 0.12, 0.85, more.randf_range(1.8, 2.8) * (1.0 if i % 2 == 0 else -1.0))
 	# Just behind the play plane: pines, and houses where there is ground to
 	# stand on.
 	x = -8.0
@@ -911,7 +1099,13 @@ static func _outdoors(b: PfBatch, level: PlatformLevel, rng: RandomNumberGenerat
 		if pick < (0.4 if houses else 0.22) and room >= 3:
 			z = minf(z, -2.6)
 			b.style(0.95, haze, 0.0)
-			b.stand("house", foot, rng.randf_range(3.4, 4.4), z, -1, rng.randf() < 0.5)
+			var tall := rng.randf_range(3.4, 4.4)
+			var flip := rng.randf() < 0.5
+			var wide := b.stand("house", foot, tall, z, -1, flip)
+			if more.randf() < 0.7:
+				# Smoke from the roof, drifting with the wind.
+				_smoke(b, foot + Vector2(wide * (0.2 if flip else -0.2), tall * 0.86), z + 0.02,
+					Color(0.85, 0.85, 0.88), 0.32, 1.2, 5)
 		else:
 			b.style(0.92, haze, 0.0)
 			b.sway = 0.05
@@ -937,6 +1131,8 @@ static func _outdoors(b: PfBatch, level: PlatformLevel, rng: RandomNumberGenerat
 	while x < w + 10.0:
 		_mist(b, Vector2(x, rng.randf_range(-3.5, -2.0)), Vector2(26.0, 6.0), -1.6, mist, 0.42, rng.randf() < 0.5)
 		x += 16.0
+	# Leaves drifting down past you.
+	_leaves(b, more, level, 4.0)
 	# The foreground, dark: pine boughs hanging in from above.
 	x = rng.randf_range(4.0, 12.0)
 	while x < w:
@@ -1002,7 +1198,10 @@ static func _ship(b: PfBatch, level: PlatformLevel, rng: RandomNumberGenerator) 
 	var sea := Color(0.16, 0.25, 0.25)
 	var foam := Color(0.9, 0.94, 0.94)
 	var water := 1.35 ## the waterline
-	_backdrop(b, level, -34.0, -11.5, 42.0, 0.0, 1.0)
+	_backdrop(b, level, -34.0, -11.5, 42.0, 0.0, 1.0, 30.0)
+	var more := RandomNumberGenerator.new()
+	more.seed = hash(level.name + "life")
+	_clouds(b, more, level, -31.0, 8.0, 20.0, Color(1.0, 1.0, 1.0), 0.35)
 	var x := -10.0
 	while x < w + 24.0:
 		_mist(b, Vector2(x, water + rng.randf_range(1.0, 4.0)), Vector2(44.0, 8.0), -18.0, foam, 0.5, rng.randf() < 0.5)
@@ -1012,8 +1211,15 @@ static func _ship(b: PfBatch, level: PlatformLevel, rng: RandomNumberGenerator) 
 	while x < w + 10.0:
 		var z := rng.randf_range(-13.0, -7.0)
 		b.style(0.92, 0.12 - z * 0.025, 0.0)
+		if b.life:
+			# Riding the swell, drifting slowly along.
+			b.move(Vector2.ZERO, 0.0, more.randf(), Vector2(2.5, 0.12), 0.05)
 		b.stand("longship", Vector2(x, water - 0.5 + z * 0.14), 4.6, z, -1, rng.randf() < 0.3)
 		x += rng.randf_range(22.0, 40.0)
+	# Gulls over the water.
+	for i in maxi(3, w / 16):
+		_flock(b, more, Vector2(more.randf_range(0.0, w), more.randf_range(5.5, 10.0)), more.randf_range(-14.0, -5.0),
+			more.randi_range(2, 4), Color(1.3, 1.3, 1.3), 0.08, 0.7, more.randf_range(1.5, 2.4) * (1.0 if i % 2 == 0 else -1.0))
 	# The sea: rows of painted waves rolling behind the ships and in front,
 	# nearer rows darker and bigger, over plain water.
 	b.style(1.0, 0.2, 0.0, sea)
@@ -1114,6 +1320,13 @@ static func _barrow(b: PfBatch, level: PlatformLevel, rng: RandomNumberGenerator
 	var h := level.height
 	var fog := Color(0.5, 0.58, 0.66)
 	_backdrop(b, level, -20.0, -9.0, 33.0, 0.3, 0.9)
+	var more := RandomNumberGenerator.new()
+	more.seed = hash(level.name + "life")
+	# Bats in the dark beyond, and cold motes drifting near.
+	for i in maxi(2, w / 35):
+		_bats(b, more, Vector2(more.randf_range(0.0, w), more.randf_range(5.0, h)), more.randf_range(-9.0, -4.0),
+			more.randi_range(1, 3), 0.35)
+	_motes(b, more, 0.0, w, 0.0, h, w / 3, Color(0.55, 0.85, 1.0), 0.3)
 	# Far: tall columns and statues, almost lost in the mist.
 	var x := -16.0
 	while x < w + 24.0:
@@ -1182,6 +1395,14 @@ static func _barrow(b: PfBatch, level: PlatformLevel, rng: RandomNumberGenerator
 				b.sprite("roots_hang", Rect2(cx + 0.5 - wide * 0.5, cy + 0.1 - tall, wide, tall), -0.7, -1, rng.randf() < 0.5,
 					0.0, Rect2(0.0, 0.0, 1.0, 1.0), 0.0, 1.0)
 				b.sway = 0.0
+				if b.life and more.randf() < 0.5:
+					# Water dripping from the roots.
+					var drop_at := Vector2(cx + 0.5 + more.randf_range(-0.3, 0.3), cy + 0.1 - tall * 0.85)
+					# (Its way starts at the roots and ends in the ground, which hides it.)
+					var period := more.randf_range(0.9, 1.4)
+					b.style(1.0, 0.0, 0.0, Color(0.85, 0.95, 1.0), 0.9)
+					b.move(Vector2(0.0, -4.5), period, more.randf())
+					b.sprite("drop", Rect2(drop_at.x - 0.035, drop_at.y - 2.25 * period - 0.14, 0.07, 0.14), -0.68)
 	for cy in h:
 		for cx in range(1, w - 1):
 			if _ground(level, cx, cy) and level.at(cx, cy + 1) == "." and level.at(cx, cy + 2) == "." 					and rng.randf() < 0.13:
@@ -1204,77 +1425,176 @@ static func _barrow(b: PfBatch, level: PlatformLevel, rng: RandomNumberGenerator
 
 
 ## The way in, standing over the road in the runner (the road runs along -z):
-## a longhouse with an open door, a burial mound with a stone doorway, or
-## two rune stones with a glowing portal between them.
+## a turf-roofed longhouse with an open door, a burial mound with a
+## stone-lined passage, or a gate of rune stones with a veil of light between
+## them. The doorway is centred on the node, 2.1 m wide, and faces +z, where
+## the runner comes from.
+##
+## Modelled in Blender (tools/blender/make_entrances.py, models/entrances):
+## a few meshes each, drawn with the runner's own materials, so the timber is
+## the timber of the houses, the stone the painted rock of the cliffs and the
+## turf the grass of the ground (TrackArt.material, stone_material). The
+## light in the doorway has a material of its own (ENTRANCE_GLOW). All of it
+## dissolves with the track (TrackArt: fading).
 static func entrance(kind: String) -> Node3D:
+	if not ENTRANCE_PARTS.has(kind):
+		kind = "portal"
 	var root := Node3D.new()
-	var glow_panel := MeshInstance3D.new()
-	glow_panel.mesh = BoxMesh.new()
+	for part: String in ENTRANCE_PARTS[kind]:
+		var node := MeshInstance3D.new()
+		node.mesh = _entrance_mesh(kind, part)
+		if part == "glow":
+			node.cast_shadow = GeometryInstance3D.SHADOW_CASTING_SETTING_OFF
+		root.add_child(node)
+	var grass := _entrance_grass(kind)
+	if grass != null:
+		root.add_child(grass)
+	return root
+
+
+## Where the board with the level's name hangs on an entrance (Chunk.
+## add_village), from its doorway.
+static func entrance_sign(kind: String) -> Vector3:
 	match kind:
 		"longhouse":
-			var wall := Color(0.45, 0.29, 0.16)
-			var dark := Color(0.3, 0.18, 0.09)
-			# Front wall with a doorway, side walls and a steep roof going back.
-			for x: float in [-2.6, 2.6]:
-				root.add_child(box(Vector3(2.8, 3.4, 0.4), wall, Vector3(x, 1.7, 0.0), true))
-				root.add_child(box(Vector3(0.4, 3.4, 9.0), wall, Vector3(x * 1.53, 1.7, -4.5)))
-			root.add_child(box(Vector3(2.4, 1.0, 0.4), wall, Vector3(0.0, 2.9, 0.0), true))
-			for x: float in [-1.2, 1.2]:
-				root.add_child(box(Vector3(0.3, 3.0, 0.5), dark, Vector3(x, 1.5, 0.05), true))
-			for s: float in [-1.0, 1.0]:
-				var roof := box(Vector3(5.4, 0.35, 9.6), Color(0.62, 0.48, 0.25), Vector3(s * 2.0, 4.6, -4.4), true)
-				roof.rotation.z = -s * 0.7
-				root.add_child(roof)
-			var gable := box(Vector3(3.4, 3.4, 0.3), wall.darkened(0.1), Vector3(0.0, 3.4, -0.1))
-			gable.rotation.z = PI / 4.0
-			root.add_child(gable)
-			# Crossed gable boards, like carved dragon heads.
-			for s: float in [-1.0, 1.0]:
-				var board := box(Vector3(0.25, 2.6, 0.3), dark, Vector3(s * 0.55, 6.3, 0.2), true)
-				board.rotation.z = s * 0.55
-				root.add_child(board)
-			(glow_panel.mesh as BoxMesh).size = Vector3(2.1, 2.4, 0.05)
-			glow_panel.material_override = Shapes.glow(Color(1.0, 0.7, 0.35), 0.85)
-			glow_panel.position = Vector3(0.0, 1.2, -0.3)
+			return Vector3(0.0, 3.56, 0.24)
 		"mound":
-			var hill := MeshInstance3D.new()
-			var sphere := SphereMesh.new()
-			sphere.radius = 1.0
-			sphere.height = 2.0
-			hill.mesh = sphere
-			hill.material_override = Shapes.material(Color(0.36, 0.55, 0.28))
-			hill.scale = Vector3(6.0, 4.2, 6.5)
-			hill.position = Vector3(0.0, -0.6, -7.2)
-			root.add_child(hill)
-			var stone := Color(0.55, 0.54, 0.52)
-			for x: float in [-1.35, 1.35]:
-				root.add_child(box(Vector3(0.6, 3.0, 0.8), stone, Vector3(x, 1.5, 0.0), true))
-			root.add_child(box(Vector3(3.4, 0.6, 0.9), stone, Vector3(0.0, 3.2, 0.0), true))
-			(glow_panel.mesh as BoxMesh).size = Vector3(2.1, 2.9, 0.05)
-			glow_panel.material_override = Shapes.glow(Color(0.25, 0.9, 0.6), 0.75)
-			glow_panel.position = Vector3(0.0, 1.45, -0.2)
+			return Vector3(0.0, 3.76, 0.14)
+	return Vector3(0.0, 5.24, 0.12)
+
+
+## The ground an entrance stands on: its half width, and how far it reaches
+## back from its doorway. Houses keep out of it (Chunk.add_village).
+static func entrance_reach(kind: String) -> Vector2:
+	match kind:
+		"longhouse":
+			return Vector2(4.4, 12.0)
+		"mound":
+			return Vector2(7.2, 15.3)
+	return Vector2(0.0, 0.0)
+
+
+const ENTRANCE_PARTS := {
+	"longhouse": ["wood", "stone", "glow"],
+	"mound": ["stone", "wood", "glow"],
+	"portal": ["stone", "glow"],
+}
+const ENTRANCE_GROUND := -0.14 ## the turf beside the road, from the deck (make_entrances.py, GROUND)
+
+## The light in a doorway: firelight seen down a dark passage, light lying on
+## the road before the door, the veil between the rune stones. Painted in
+## the vertex colours and not lit. UV.x: how solid (1: solid, 0: laid over
+## the picture as light); UV.y over 0.5: it shimmers (the veil). It flickers
+## like fire. No fog on it: a lit door shows from afar.
+const ENTRANCE_GLOW := "
+shader_type spatial;
+render_mode unshaded, blend_premul_alpha, cull_disabled, depth_draw_never, fog_disabled;
+//FADE_UNIFORMS
+varying vec3 place;
+void vertex() {
+	//FADE_VERTEX
+	place = VERTEX;
+}
+void fragment() {
+	//FADE_FRAGMENT
+	vec3 c = pow(COLOR.rgb, vec3(2.2));
+	float flicker = 0.92 + 0.05 * sin(TIME * 7.3) + 0.04 * sin(TIME * 12.7 + 1.0) + 0.03 * sin(TIME * 3.1 + 2.0);
+	float solid = UV.x;
+	if (UV.y > 0.5) {
+		// Slow curtains of light rising through the veil.
+		float w = sin(place.x * 5.0 + sin(place.y * 1.7 - TIME * 0.9) * 1.6)
+				+ sin(place.y * 2.6 - TIME * 1.6 + place.x * 2.0);
+		c *= 0.86 + 0.14 * w;
+		solid *= 0.9 + 0.1 * w;
+	}
+	ALBEDO = c * flicker;
+	ALPHA = clamp(solid, 0.0, 1.0);
+}
+"
+static var _entrance_meshes := {}
+static var _entrance_glow: ShaderMaterial
+
+
+## One part of an entrance (models/entrances/<kind>_<part>.glb) with the
+## material its part is drawn with.
+static func _entrance_mesh(kind: String, part: String) -> Mesh:
+	var key := kind + "_" + part
+	if not _entrance_meshes.has(key):
+		var scene: Node = (load("res://models/entrances/%s.glb" % key) as PackedScene).instantiate()
+		var found: MeshInstance3D = scene.find_children("*", "MeshInstance3D", true, false)[0]
+		var copy := ArrayMesh.new()
+		copy.add_surface_from_arrays(Mesh.PRIMITIVE_TRIANGLES, found.mesh.surface_get_arrays(0))
+		match part:
+			"wood":
+				copy.surface_set_material(0, TrackArt.material())
+			"stone":
+				copy.surface_set_material(0, TrackArt.stone_material())
+			_:
+				if _entrance_glow == null:
+					var shader := Shader.new()
+					shader.code = TrackArt.with_fade(ENTRANCE_GLOW)
+					_entrance_glow = ShaderMaterial.new()
+					_entrance_glow.shader = shader
+				copy.surface_set_material(0, _entrance_glow)
+		scene.free()
+		_entrance_meshes[key] = copy
+	return _entrance_meshes[key]
+
+
+## Grass round the foot of an entrance, so it stands in the ground and not
+## on it: the tufts of the path's verge (TrackArt, tufts), one draw call.
+## Always the same for a kind.
+static func _entrance_grass(kind: String) -> MultiMeshInstance3D:
+	var rng := RandomNumberGenerator.new()
+	rng.seed = 7 + kind.hash()
+	var batch := TrackArt.Batch.new("grass")
+	batch.range_end = GroundArt.TUFT_RANGE
+	# [x, z, how far it may stray]: clumps grow at these places.
+	var spots: Array = []
+	match kind:
+		"mound":
+			# Round the foot of the hill (make_entrances.py, MOUND_*), not
+			# across the road, and by the stones of the door.
+			for i in 46:
+				var a := TAU * (i + rng.randf()) / 46.0
+				var ry := 6.0 if cos(a) > 0.0 else 8.6
+				var p := Vector2(0.0, -5.4) + Vector2(sin(a) * 6.0, cos(a) * ry) * rng.randf_range(0.93, 1.06)
+				if absf(p.x) < 4.4 and p.y > -2.0:
+					continue
+				spots.append([p.x, p.y, 0.5])
+			for s: float in [-1.0, 1.0]:
+				for x: float in [2.3, 3.0, 3.7, 4.3, 4.9]:
+					spots.append([s * x, 0.33 - 0.05 * x * x, 0.3])
+		"longhouse":
+			for s: float in [-1.0, 1.0]:
+				for i in 12:
+					spots.append([s * 3.35, -0.3 - i * 0.95, 0.25])
+				for x: float in [1.9, 2.5, 3.1, 3.7]:
+					spots.append([s * x, 0.5, 0.2])
 		_:
-			var stone := Color(0.5, 0.5, 0.55)
-			for x: float in [-1.5, 1.5]:
-				var pillar := box(Vector3(0.8, 4.4, 0.6), stone, Vector3(x, 2.2, 0.0), true)
-				pillar.rotation.z = -x * 0.03
-				root.add_child(pillar)
-				for i in 3:
-					var mark := MeshInstance3D.new()
-					mark.mesh = BoxMesh.new()
-					(mark.mesh as BoxMesh).size = Vector3(0.12, 0.5, 0.02)
-					mark.material_override = Shapes.glow(Color(0.35, 0.95, 1.0), 1.0)
-					mark.position = Vector3(x, 1.0 + i * 1.1, 0.31)
-					mark.rotation.z = 0.5 * (i - 1)
-					root.add_child(mark)
-			root.add_child(box(Vector3(4.2, 0.6, 0.7), stone, Vector3(0.0, 4.5, 0.0), true))
-			(glow_panel.mesh as BoxMesh).size = Vector3(2.2, 4.0, 0.05)
-			glow_panel.material_override = Shapes.glow(Color(0.35, 0.95, 1.0), 0.55)
-			glow_panel.position = Vector3(0.0, 2.0, 0.0)
-	root.add_child(glow_panel)
-	# It stands on the track, and dissolves with it as you run through.
-	Shapes.make_fading(root)
-	return root
+			for s: float in [-1.0, 1.0]:
+				for at: Vector2 in [Vector2(2.3, 0.55), Vector2(2.6, -0.3), Vector2(1.9, -0.6), Vector2(3.1, 0.2),
+						Vector2(1.6, 0.75), Vector2(3.4, -1.0)]:
+					spots.append([s * at.x, at.y, 0.3])
+	for spot: Array in spots:
+		var dry := rng.randf()
+		for k in rng.randi_range(2, 4):
+			var pick := rng.randf()
+			var tall := rng.randf_range(0.28, 0.62) if k > 0 else rng.randf_range(0.5, 0.85)
+			var wide := tall * rng.randf_range(0.9, 1.5)
+			var cells: Array[int] = GroundArt.TUFT_TALL if tall > 0.45 else GroundArt.TUFT_SMALL
+			var cell: int = cells[rng.randi() % cells.size()]
+			var tints := GroundArt.TUFT_TINTS
+			var tint: Color = tints[0].lerp(tints[1], clampf(dry * 2.0, 0.0, 1.0)).lerp(tints[2], clampf(dry * 2.0 - 1.0, 0.0, 1.0))
+			var stray: float = spot[2]
+			var at := Vector3(spot[0] + rng.randf_range(-stray, stray), ENTRANCE_GROUND - 0.035 * tall,
+					spot[1] + rng.randf_range(-stray, stray))
+			if pick >= Graphics.tufts:
+				continue
+			batch.add(Transform3D(Basis(Vector3.UP, rng.randf() * TAU) * Basis.from_scale(Vector3(wide, tall, wide)), at),
+					tint.darkened(rng.randf() * 0.2), Vector2(cell % 4, cell / 4) * TrackArt.TUFT_CELL,
+					clampf(tall / 0.55, 0.35, 1.3))
+	return batch.node()
 
 
 static var _card_materials := {}
@@ -1431,10 +1751,127 @@ static func gate() -> Node3D:
 
 
 static func open(gate_node: Node3D) -> void:
+	set_gate(gate_node, true)
+
+
+## Raises a gate's logs (open) or lets them down again (shut).
+static func set_gate(gate_node: Node3D, opened: bool) -> void:
 	var bars: Node3D = gate_node.get_node("Bars")
+	_restart(gate_node)
+	if not gate_node.is_inside_tree():
+		bars.position.y = 2.0 if opened else 0.0
+		bars.visible = not opened
+		return
 	var tween := gate_node.create_tween()
-	tween.tween_property(bars, "position:y", 2.0, 0.6)
-	tween.tween_callback(func() -> void: bars.visible = false)
+	gate_node.set_meta("tween", tween)
+	if opened:
+		tween.tween_property(bars, "position:y", 2.0, 0.6).set_trans(Tween.TRANS_SINE).set_ease(Tween.EASE_OUT)
+		tween.tween_callback(func() -> void: bars.visible = false)
+	else:
+		bars.visible = true
+		tween.tween_property(bars, "position:y", 0.0, 0.35).set_trans(Tween.TRANS_QUAD).set_ease(Tween.EASE_IN)
+
+
+## Stops what a node's last tween was doing.
+static func _restart(node: Node) -> void:
+	if node.has_meta("tween"):
+		var old: Tween = node.get_meta("tween")
+		if old != null and old.is_valid():
+			old.kill()
+
+
+## A pressure plate: a slab of stone set in the floor with a rune that glows
+## while it is pressed.
+static func plate() -> Node3D:
+	var root := Node3D.new()
+	root.add_child(box(Vector3(0.96, 0.08, 1.0), Color(0.3, 0.28, 0.26), Vector3(0.0, 0.04, 0.0), true))
+	var top := Node3D.new()
+	top.name = "Top"
+	top.position.y = 0.1
+	var slab := box(Vector3(0.82, 0.1, 0.86), Color(0.55, 0.52, 0.46), Vector3.ZERO, true)
+	slab.name = "Slab"
+	top.add_child(slab)
+	var rune := MeshInstance3D.new()
+	rune.name = "Rune"
+	var quad := QuadMesh.new()
+	quad.size = Vector2(0.42, 0.06)
+	rune.mesh = quad
+	var glow := StandardMaterial3D.new()
+	glow.shading_mode = BaseMaterial3D.SHADING_MODE_UNSHADED
+	glow.albedo_color = Color(0.35, 0.3, 0.22)
+	rune.material_override = glow
+	rune.position = Vector3(0.0, 0.0, 0.44)
+	top.add_child(rune)
+	root.add_child(top)
+	return root
+
+
+## A plate pressed down (its rune lit) or let up.
+static func press(plate_node: Node3D, down: bool) -> void:
+	var top: Node3D = plate_node.get_node("Top")
+	var rune: MeshInstance3D = top.get_node("Rune")
+	(rune.material_override as StandardMaterial3D).albedo_color = Color(1.0, 0.78, 0.3) if down else Color(0.35, 0.3, 0.22)
+	_restart(plate_node)
+	if not plate_node.is_inside_tree():
+		top.position.y = 0.04 if down else 0.1
+		return
+	var tween := plate_node.create_tween()
+	plate_node.set_meta("tween", tween)
+	tween.tween_property(top, "position:y", 0.04 if down else 0.1, 0.08)
+
+
+## Runs of a character along the rows: (first x, y, length).
+static func runs_of(level: PlatformLevel, c: String) -> Array[Vector3i]:
+	return _runs(level, c)
+
+
+## A drawbridge over the run (x, y, length) of cells: a deck of planks on a
+## hinge at the end that meets solid ground, raised (up on its hinge) until
+## its gates open. The deck's top is the top of its row.
+static func bridge(level: PlatformLevel, run: Vector3i) -> Node3D:
+	var x0 := float(run.x)
+	var x1 := float(run.x + run.z)
+	var y := float(run.y + 1)
+	var left_side := level.solid(run.x - 1, run.y) or level.one_way(run.x - 1, run.y) \
+			or level.solid(run.x - 1, run.y - 1)
+	var side := 1.0 if left_side else -1.0 # which way the deck runs from its hinge
+	var root := Node3D.new()
+	root.position = Vector3(x0 if left_side else x1, y, 0.0)
+	var post := card("post", 2.4)
+	post.position = Vector3(-side * 0.15, -0.9, -0.35)
+	root.add_child(post)
+	var deck := Node3D.new()
+	deck.name = "Deck"
+	var length := x1 - x0
+	var planks := card("edge_bridge", 0.5)
+	planks.scale.x = (length + 0.15) / (0.5 * PfAtlas.aspect("edge_bridge"))
+	planks.position = Vector3(side * length * 0.5, -0.42, 0.0)
+	deck.add_child(planks)
+	var under := card("edge_bridge", 0.5)
+	under.scale.x = planks.scale.x
+	under.position = Vector3(side * length * 0.5, -0.46, -0.5)
+	deck.add_child(under)
+	root.add_child(deck)
+	root.set_meta("side", side)
+	deck.rotation.z = side * PI * 0.45
+	return root
+
+
+## Lowers a drawbridge (open) or raises it again.
+static func set_bridge(bridge_node: Node3D, opened: bool) -> void:
+	var deck: Node3D = bridge_node.get_node("Deck")
+	var side: float = bridge_node.get_meta("side")
+	var to := 0.0 if opened else side * PI * 0.45
+	_restart(bridge_node)
+	if not bridge_node.is_inside_tree():
+		deck.rotation.z = to
+		return
+	var tween := bridge_node.create_tween()
+	bridge_node.set_meta("tween", tween)
+	if opened:
+		tween.tween_property(deck, "rotation:z", to, 0.45).set_trans(Tween.TRANS_BOUNCE).set_ease(Tween.EASE_OUT)
+	else:
+		tween.tween_property(deck, "rotation:z", to, 0.6).set_trans(Tween.TRANS_SINE).set_ease(Tween.EASE_IN_OUT)
 
 
 ## A checkpoint: a banner on a pole, grey until it is taken.

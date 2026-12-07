@@ -26,6 +26,9 @@ var _lane_from := 0.0
 var _lane_t := 1.0
 var _shift_z := 0.0 ## left over along the road after crossing at a fork, fades out
 var _turn := 0.0 ## radians still to turn to face along the road (out of a 2D section), eases out
+var speed := 10.0 ## m/s along the road, set by the game: to turn the body the way it moves
+var _heading := 0.0 ## radians the body is turned towards where it is going sideways
+var _last_lateral := INF
 var cross := Callable() ## set by the game: steering out past the edge of a fork branch
 var _body: MeshInstance3D
 var _head: MeshInstance3D
@@ -148,6 +151,7 @@ func set_layout(new_layout: String) -> void:
 ## player, so `now` is where the player was, in the new frame.
 func step_across(target: int, now: Vector3) -> void:
 	lateral = now.x
+	_last_lateral = INF
 	_shift_z = now.z
 	_move_to_lane(target)
 	previous_lane = target
@@ -159,6 +163,8 @@ func place_in_lane(target: int) -> void:
 	previous_lane = target
 	_lane_t = 1.0
 	lateral = lane_x(target)
+	_last_lateral = INF
+	_heading = 0.0
 	_update_visual()
 
 
@@ -171,6 +177,8 @@ func turn_from(angle: float) -> void:
 ## Standing still in the middle lane, on the ground: into and out of a 2D section.
 func reset_pose() -> void:
 	_turn = 0.0
+	_heading = 0.0
+	_last_lateral = INF
 	height = 0.0
 	floor_y = 0.0
 	jump_time = -1.0
@@ -202,6 +210,15 @@ func step(delta: float, floor_height := 0.0) -> void:
 		lateral = lerpf(_lane_from, lane_x(lane), smoothstep(0.0, 1.0, _lane_t))
 	else:
 		lateral = lane_x(lane)
+	# Facing the way the feet go: along a side lane as it swings out and back
+	# in, the whole way; a little into a lane change.
+	if _last_lateral != INF and delta > 0.0:
+		var across := (lateral - _last_lateral) / delta
+		var aim := -atan2(across, maxf(speed, 4.0))
+		if _lane_t < 1.0:
+			aim *= 0.3
+		_heading = lerpf(_heading, clampf(aim, -0.7, 0.7), 1.0 - exp(-delta * 10.0))
+	_last_lateral = lateral
 	slide_left = maxf(slide_left - delta, 0.0)
 	stagger_left = maxf(stagger_left - delta, 0.0)
 	if jump_time >= 0.0:
@@ -278,7 +295,7 @@ func _update_visual() -> void:
 	_head.position = feet + tilt * Vector3(0.0, h - 0.1, -0.3)
 	if _model != null:
 		# The model faces +Z; the runner runs towards -Z.
-		_model.basis = tilt * Basis(Vector3.UP, PI + _turn)
+		_model.basis = tilt * Basis(Vector3.UP, PI + _turn + _heading)
 		_model.position = feet
 		var state := anim_state
 		if state == "":

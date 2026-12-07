@@ -11,8 +11,8 @@
  },
  "logo": {
   "size": "1536x768",
-  "seed": 74,
-  "prompt": "A mobile game logo that reads exactly \"VIKING RUNNER\" in two lines, \"VIKING\" on top and \"RUNNER\" below, in bold chunky rounded 3D cartoon letters, cream-white on top fading to warm gold at the bottom, with a thick dark navy outline and a soft drop shadow, a small horned viking helmet sitting on the letter V, glossy highlights, top-tier mobile game title logo, centered on a perfectly flat plain pure green background (#00FF00), no other text."
+  "seed": 78,
+  "prompt": "A mobile game logo that reads exactly \"VIKING RUN\" in two lines, \"VIKING\" on top and \"RUN\" below, in bold chunky rounded 3D cartoon letters, cream-white on top fading to warm gold at the bottom, with a thick dark navy outline and a soft drop shadow, a small horned viking helmet sitting on the letter V, glossy highlights, top-tier mobile game title logo, centered on a perfectly flat plain pure green background (#00FF00), no other text."
  },
  "map_wide": {
   "size": "1920x1088",

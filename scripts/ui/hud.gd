@@ -110,8 +110,12 @@ func _ready() -> void:
 	_room.visible = false
 	_root.add_child(_room)
 
-	_hint.set_anchors_and_offsets_preset(Control.PRESET_CENTER_TOP, Control.PRESET_MODE_MINSIZE, 150)
-	_hint.grow_horizontal = Control.GROW_DIRECTION_BOTH
+	# Across the screen, wrapped onto more lines where it is narrow (upright).
+	_hint.set_anchors_preset(Control.PRESET_TOP_WIDE)
+	_hint.offset_left = 40.0
+	_hint.offset_right = -40.0
+	_hint.offset_top = 150.0
+	_hint.autowrap_mode = TextServer.AUTOWRAP_WORD_SMART
 	_hint.horizontal_alignment = HORIZONTAL_ALIGNMENT_CENTER
 	_hint.add_theme_font_size_override("font_size", 26)
 	_hint.add_theme_constant_override("outline_size", 5)

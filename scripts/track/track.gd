@@ -26,6 +26,9 @@ const POOLED := {"straight": 5, "left": 3, "right": 3, "ramp_up": 3, "ramp_down"
 const DETOUR_DRIFT := 9.0
 ## The big coin at the end of a side lane counts as this many coins.
 const TREASURE_VALUE := 10
+## Metres between the runes (coins) of a line, and how many a line has.
+const COIN_STEP := 2.3
+const COIN_LINE := Vector2i(3, 6)
 const DETOUR_GATE := 52.0
 const DETOUR_OUT_TO := 34.0 ## a gentle turn off, fully out here
 const NARROWING := ["bridge", "merge"]
@@ -641,8 +644,8 @@ func _fill_fork(chunk: Chunk, gap: float, speed: float) -> void:
 
 
 func _add_high_coins(chunk: Chunk) -> void:
-	for i in 18:
-		chunk.add_coin(Chunk.HIGH_TOP + 1.0 + i * 1.5, chunk.high_lane, tuning.lane_width)
+	for i in 10:
+		chunk.add_coin(Chunk.HIGH_TOP + 1.0 + i * 2.7, chunk.high_lane, tuning.lane_width)
 
 
 ## The lane that splits off: how far out, how high, how long, its holes
@@ -698,7 +701,7 @@ func _shape_gap(chunk: Chunk, speed: float) -> void:
 				in_arc = true
 		if in_arc or not chunk.in_hole(at, side):
 			chunk.add_coin(at, side, tuning.lane_width, lift)
-		at += 1.5
+		at += COIN_STEP
 	chunk.add_treasure(in_from - 1.0, side, tuning.lane_width, TREASURE_VALUE)
 
 
@@ -707,8 +710,8 @@ func _shape_gap(chunk: Chunk, speed: float) -> void:
 func _shape_detour(chunk: Chunk) -> void:
 	chunk.set_gap(DETOUR_DRIFT, 0.0, INF, [], DETOUR_GATE + 12.0, DETOUR_OUT_TO)
 	var side := chunk.gap_side()
-	for i in 14:
-		chunk.add_coin(DETOUR_OUT_TO - 8.0 + i * 1.3, side, tuning.lane_width)
+	for i in 8:
+		chunk.add_coin(DETOUR_OUT_TO - 8.0 + i * COIN_STEP, side, tuning.lane_width)
 	# Every gate leads to the level you are up to, until it is finished.
 	var level := Settings.next_level
 	chunk.add_gate(DETOUR_GATE, side, tuning.lane_width, level)
@@ -745,16 +748,17 @@ func _add_row(chunk: Chunk, offset: float, cells: String, lanes: Array, room: fl
 		if _comes_from_side(chunk, o, used):
 			continue
 		if o.kind == "cart" and rng.randf() < 0.5:
-			for d: float in [-1.0, 0.0, 1.0]:
+			for d: float in [-1.1, 1.1]:
 				chunk.add_coin(offset + d, o.lane, tuning.lane_width, ObstacleTypes.CART_HEIGHT)
 	for lane in coin_lanes:
 		_coin_line(chunk, offset, lane, room)
 
 
-## 5-10 coins in a lane, starting a little before offset and ending before the next row.
+## COIN_LINE coins in a lane, COIN_STEP apart, starting a little before
+## offset and ending before the next row.
 func _coin_line(chunk: Chunk, offset: float, lane: int, room: float) -> void:
-	for i in rng.randi_range(5, 10):
-		var coin_offset := offset + i * 1.2 - 3.0
+	for i in rng.randi_range(COIN_LINE.x, COIN_LINE.y):
+		var coin_offset := offset + i * COIN_STEP - 3.0
 		if coin_offset > 0.0 and coin_offset < chunk.length and coin_offset < offset + room - 3.0:
 			chunk.add_coin(coin_offset, lane, tuning.lane_width)
 

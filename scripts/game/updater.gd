@@ -4,7 +4,7 @@ extends CanvasLayer
 ## downloads the new APK inside the game (with progress) and then opens
 ## Android's installer for it: one tap there installs it over this one.
 ## (Godot opens a local file through its own FileProvider; Android asks once
-## to allow installing apps from Viking Runner.) Elsewhere it opens the page.
+## to allow installing apps from Viking Run.) Elsewhere it opens the page.
 ## Offered on the start menu and at game over, so it never sits in the
 ## way of a swipe. Shows the running version in a corner.
 

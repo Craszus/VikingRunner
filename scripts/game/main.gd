@@ -19,6 +19,8 @@ var _countdown_left := 0.0 ## "countdown" state: 3-2-1 after continuing
 var debug_panel := DebugPanel.new()
 var camera := Camera3D.new()
 var troll: Node3D
+var troll_actor: TrollActor ## its figure (null: the model is missing, a box stands in)
+var gags := TrollGags.new() ## the small trolls that now and then come too, and all the trolls' dust
 var warning_sound := AudioStreamPlayer.new()
 var warnings := 0
 var seed_value := 0
@@ -66,7 +68,22 @@ const LANDSCAPE_FOV := 65.0 ## degrees across the short side (the height)
 const TURN_TIME := 0.8 ## s for the camera to move over when the screen is turned
 const TROLL_STIFFNESS := 40.0 ## about 1 Hz, so it lags a lane change by ~0.3 s
 const TROLL_DAMPING := 8.0 ## a little under critical: one small overshoot
+const TROLL_PACE := 1.15 ## how fast its gallop is played
+const TROLL_SIZE := 0.9 ## of the model's 2.5 m
+const TROLL_BESIDE := 1.05 ## m to one side of you it runs, so it never stands between you and the camera
+var _troll_side := 1.0 ## which side: the one with more road
+const TROLL_BONK := 0.6 ## how often a banner over your lane catches its head
+const TROLL_TRIP := 0.45 ## how often it ends a chase by tripping (half of them flat on its face)
+var _troll_chasing := false
+var _troll_mood := "" ## "chase", "trip" (stumbling as it gives up), "down" (flat on the road), "caught"
+var _troll_down := 0.0 ## s it still lies where it fell, while the road runs on without it
+var _troll_swipe := 0.0 ## s to its next grab at you
+var _troll_banner := 0 ## the last banner it met (its node's id), so each is met once
+var _troll_rng := RandomNumberGenerator.new()
 var _camera_lift := 0.0 ## smoothed height of the surface under the player
+var _dust_clock := 0.0 ## footfalls of the viking, for his dust
+var _dust_foot := 1.0
+var _dust_grounded := true
 
 
 func _exit_tree() -> void:
@@ -91,21 +108,19 @@ func _ready() -> void:
 	track.setup(tuning, seed_value, Chapters.envs(_chapter))
 	add_child(player)
 	player.setup(tuning)
-	var troll_model := Props.character("troll")
-	if troll_model == null:
+	troll_actor = TrollActor.make()
+	if troll_actor == null:
 		troll = Shapes.box(Vector3(1.4, 2.4, 1.0), Shapes.TROLL)
 	else:
-		# Feet on the road (the box was centred 1.2 m up), running the same way as you.
+		# Feet on the road (the node, like the box, is centred 1.2 m up).
 		troll = Node3D.new()
-		# Smaller than modelled, so it does not hide you from the camera.
-		troll_model.position.y = -1.2
-		troll_model.rotation.y = PI
-		troll_model.scale = Vector3.ONE * 0.72
-		troll.add_child(troll_model)
-		var troll_anim: AnimationPlayer = troll_model.find_children("*", "AnimationPlayer", true, false).front()
-		if troll_anim != null and troll_anim.has_animation("run"):
-			troll_anim.autoplay = "run"
-			troll_anim.speed_scale = 1.3
+		troll_actor.position.y = -1.2
+		troll_actor.scale = Vector3.ONE * TROLL_SIZE
+		troll.add_child(troll_actor)
+		troll_actor.play("run", 0.0, TROLL_PACE)
+	_troll_rng.seed = hash([seed_value, "troll"])
+	add_child(gags)
+	gags.setup(self, seed_value)
 	troll.visible = false
 	add_child(troll)
 	add_child(camera)
@@ -196,6 +211,15 @@ func _warm_up_shaders() -> void:
 	warm.add_child(Shapes.cylinder(0.3, 0.08, Shapes.COIN))
 	# The runes (coins) and the animals beside the road have shaders of their own.
 	warm.add_child(Shapes.treasure())
+	# The trolls (the big one is out of sight until the first stumble, the small
+	# ones come later still), the sign one of them runs into, and their dust.
+	for small: bool in [false, true]:
+		var figure := TrollActor.make(small)
+		if figure != null:
+			warm.add_child(figure)
+	for color: Color in [Chunk.SIGN_POST, Chunk.SIGN_EDGE, Chunk.SIGN_BOARD]:
+		warm.add_child(Shapes.box(Vector3.ONE, color))
+	warm.add_child(gags.dust.warm_up())
 	var animals := Fauna.Herd.new()
 	animals.rest(Fauna.BOAR, Vector3.ZERO)
 	warm.add_child(animals.node())
@@ -206,7 +230,7 @@ func _warm_up_shaders() -> void:
 	var label := Label3D.new()
 	# Every letter the signs can show, at their size: drawing a letter for the
 	# first time makes its picture, a hitch when the first sign comes into view.
-	label.text = "ABCDEFGHIJKLMNOPQRSTUVWXYZÆØÅ ←→0123456789"
+	label.text = "ABCDEFGHIJKLMNOPQRSTUVWXYZÆØÅ ←→0123456789!" # ("!": the small trolls' SE OPP! sign)
 	label.font_size = 64
 	label.outline_size = 12
 	warm.add_child(label)
@@ -346,6 +370,8 @@ func step(delta: float) -> void:
 		if _countdown_left <= 0.0:
 			state = "running"
 	if run.over or camera_preview or state != "running":
+		if state == "over":
+			gags.step(delta, true)
 		_show(delta)
 		hud.refresh(run, state == "running" or state == "countdown")
 		return
@@ -359,6 +385,7 @@ func step(delta: float) -> void:
 	player.can_fall = here.kind == "bridge" and into > Chunk.TAPER * 0.7 and into < here.length - Chunk.TAPER * 0.7
 	player.drift_lane = here.gap_side()
 	player.drift = here.drift(into)
+	player.speed = run.speed()
 	player.gap_open = here.separated(into)
 	input.process_buffer(delta, _act)
 	if player.fell_off:
@@ -382,6 +409,7 @@ func step(delta: float) -> void:
 			run.hit(false)
 		floor_y = track.floor_at(run.distance, player.lane)
 	player.step(delta, floor_y)
+	_runner_dust(delta)
 	# The hole in the lane that split off: no ground under your feet.
 	var now := track.chunk_at(run.distance)
 	if now.in_hole(run.distance - now.start_s, player.lane) and player.jump_time < 0.0 \
@@ -398,7 +426,35 @@ func step(delta: float) -> void:
 	# Blinks while the shield after a continue lasts.
 	player.visible = run.shield_left <= 0.0 or fmod(run.shield_left, 0.25) > 0.1
 	_show(delta)
+	gags.step(delta)
 	hud.refresh(run)
+
+
+## The viking kicks up dust like the trolls do (TrollGags.runner_dust): a
+## small puff and a bit of grit at each footfall, more where he lands from a
+## jump, and a trail while he slides.
+func _runner_dust(delta: float) -> void:
+	var grounded := player.jump_time < 0.0 and player.height <= player.floor_y + 0.05
+	var frame := track.frame_at(run.distance)
+	var vel := frame.basis * Vector3(0.0, 0.0, -run.speed())
+	var up := frame.basis.y
+	var feet := frame * Vector3(player.lateral, player.height, 0.15)
+	if grounded and not _dust_grounded:
+		gags.runner_dust(feet, vel * 0.6, up, run.distance, 0.45, 0.9)
+	_dust_grounded = grounded
+	if not grounded or not player.visible:
+		return
+	if player.slide_left > 0.0:
+		_dust_clock += delta * 14.0
+	else:
+		# About one footfall per 2.3 m of road.
+		_dust_clock += delta * run.speed() / 2.3
+	if _dust_clock >= 1.0:
+		_dust_clock -= floorf(_dust_clock)
+		_dust_foot = -_dust_foot
+		var side := 0.0 if player.slide_left > 0.0 else 0.17 * _dust_foot
+		gags.runner_dust(frame * Vector3(player.lateral + side, player.height, 0.15), vel, up, run.distance,
+				0.95 if player.slide_left > 0.0 else 0.72)
 
 
 ## Input actions, with a sound when a jump or slide is taken.
@@ -416,6 +472,7 @@ func _after_hits() -> void:
 		Settings.buzz(80)
 		Sound.play("hit")
 		Sound.play("troll")
+		gags.chase_started()
 	_hit_before = hit_now
 
 
@@ -513,6 +570,7 @@ func enter_room(level: int, gate := {}) -> void:
 	if in_room():
 		return
 	_room_level = level
+	gags.clear() # (nothing of the road's fun shows in there)
 	if _room_next != null and _room_next_level == level:
 		_room = _room_next
 		_room_next = null
@@ -550,7 +608,7 @@ func enter_room(level: int, gate := {}) -> void:
 	if not Settings.seen_platform:
 		Settings.seen_platform = true
 		Settings.save()
-		hud.show_hint("Spak: gå, klatre, ned + hopp gjennom planker   •   Hopp: hold for høyere\nØks: hugg og trekk i spaker   •   Skjold: hold for å stoppe angrep forfra", 8.0)
+		hud.show_hint("Spak: gå, klatre, ned = dukk   •   Hopp: hold for høyere, trykk igjen i lufta\nØks: hugg og trekk i spaker   •   Skjold: stopp angrep, + øks = skjoldstøt", 8.0)
 	Sound.music("barrow" if _room.level.theme == "barrow" else "village")
 
 
@@ -598,6 +656,7 @@ func _step_room(delta: float) -> void:
 			if _room_side <= 0.0:
 				_end_room()
 			_show(delta)
+			gags.step(delta)
 			hud.refresh(run)
 
 
@@ -721,6 +780,9 @@ func _play_room(delta: float, pressed: Dictionary) -> void:
 	var result := _room.step(delta, pressed)
 	run.coins += _room.coins
 	_room.coins = 0
+	if _room.hint != "":
+		hud.show_hint(_room.hint, 5.0) # the level's own hints, the first time you come by
+		_room.hint = ""
 	if result != "":
 		_leave_room(result)
 	_show(delta)
@@ -889,6 +951,7 @@ func _move_world(offset: Vector3) -> void:
 		_room.position -= offset
 	for node: Node3D in [player, camera, troll, scenery]:
 		node.position -= offset
+	gags.shifted(offset)
 
 
 func _place(delta: float) -> void:
@@ -922,16 +985,118 @@ func _place(delta: float) -> void:
 	camera.look_at(_camera_frame * Vector3(
 		side, 0.8 + _camera_lift + rise_ahead * 0.5, -aim))
 
+	_drive_troll(delta, frame)
+
+
+## The troll: where it is behind you and what its figure does. It comes
+## up with a roar at the first stumble and gallops after you, now and then
+## making a grab; a second stumble and it lunges and has you. The rest is
+## fun, and changes nothing in the run: a banner you slid under may catch
+## its head and lay it flat on its back (the road runs on without it until
+## it is up again), and it may end a chase by tripping over its own feet.
+func _drive_troll(delta: float, frame: Transform3D) -> void:
 	# (Through a gate it falls behind: it does not follow you in.)
-	var target := 2.8 if (run.troll_left > 0.0 or run.over) and _room_phase != "enter" else 12.0
-	_troll_distance = move_toward(_troll_distance, target, delta * 14.0)
+	var chasing := (run.troll_left > 0.0 or run.over) and _room_phase != "enter"
+	var live := delta > 0.0 and (state == "running" or state == "over")
+	if live and chasing != _troll_chasing:
+		_troll_chasing = chasing
+		if chasing:
+			_troll_mood = "chase"
+			_troll_down = 0.0
+			_troll_swipe = _troll_rng.randf_range(2.2, 3.0)
+			_troll_play("roar", 0.1, "run")
+		elif _troll_mood == "chase" and troll.visible and not in_room() and _troll_rng.randf() < TROLL_TRIP:
+			if _troll_rng.randf() < 0.5:
+				_troll_mood = "trip"
+				_troll_play("stumble", 0.1, "run")
+			else:
+				_troll_fall("faceplant", 3.0)
+		elif _troll_mood != "down":
+			_troll_mood = ""
+	if live and run.over and _troll_down > 0.0:
+		# You fell while it lay there: up and after you.
+		_troll_down = 0.0
+		_troll_mood = "chase"
+		_troll_play("run", 0.25)
+	if _troll_down > 0.0:
+		if live:
+			_troll_down -= delta
+			_troll_distance = minf(_troll_distance + run.speed() * delta, 14.0)
+			if _troll_down <= 0.0:
+				_troll_mood = "chase" if chasing else ""
+				_troll_play("roar" if chasing else "run", 0.25, "run")
+	else:
+		var target := 12.0
+		if chasing:
+			target = 2.3 if run.over else 2.8
+		var rate := 4.5 if _troll_mood == "trip" and troll_actor != null and troll_actor.playing == "stumble" else 14.0
+		_troll_distance = move_toward(_troll_distance, target, delta * rate)
 	troll.visible = _troll_distance < 11.0
 	_swing_troll(delta)
+	if live and troll.visible and troll_actor != null:
+		if run.over and _troll_mood != "caught" and _troll_distance <= 2.6:
+			_troll_mood = "caught"
+			_troll_play("grab", 0.08, "gloat")
+		elif not run.over and _troll_mood == "caught":
+			_troll_mood = "chase" if chasing else ""
+			_troll_play("run", 0.2)
+		elif _troll_mood == "chase" and not run.over and _troll_down <= 0.0:
+			_troll_swipe -= delta
+			if _troll_swipe <= 0.0 and troll_actor.playing == "run" and _troll_distance < 3.2:
+				_troll_swipe = _troll_rng.randf_range(2.4, 3.6)
+				_troll_play("swipe", 0.12, "run")
+			if not in_room():
+				_troll_meets_banner()
+		var steps := troll_actor.advance(delta)
+		if steps > 0 and _troll_down <= 0.0 and _troll_mood != "caught" and _room_phase != "play":
+			var foot := troll.global_transform * Vector3(0.32 if troll_actor.progress() < 0.5 else -0.32, -1.2, 0.1)
+			gags.troll_dust(foot, frame.basis * Vector3(0.0, 0.0, -run.speed()), frame.basis.y, run.distance - _troll_distance)
 	# Turned toward the player and leaning into the swing, like a tail.
 	var turn := atan2(_troll_lateral - player.lateral, _troll_distance)
 	var lean := clampf(-_troll_swing * 0.04, -0.35, 0.35)
+	if _troll_down > 0.0:
+		turn = 0.0
+		lean = 0.0
 	var pose := Basis(Vector3.UP, turn) * Basis(Vector3.BACK, lean)
 	troll.transform = frame * Transform3D(pose, Vector3(_troll_lateral, 1.2, _troll_distance))
+
+
+func _troll_play(animation: String, blend: float, then := "") -> void:
+	if troll_actor != null:
+		troll_actor.play(animation, blend, TROLL_PACE if animation != "grab" and animation != "gloat" else 1.0, then)
+
+
+## Down it goes, and lies there for `time` s: the run leaves it behind.
+func _troll_fall(animation: String, time: float) -> void:
+	_troll_mood = "down"
+	_troll_down = time
+	_troll_swing = 0.0
+	if troll_actor != null:
+		troll_actor.play(animation, 0.05, 1.0)
+	var frame := track.frame_at(run.distance)
+	gags.troll_dust(troll.global_transform * Vector3(0.0, -1.2, 0.0), frame.basis * Vector3(0.0, 0.0, -run.speed() * 0.5),
+			frame.basis.y, run.distance - _troll_distance, 1.3)
+	Sound.play("hit", 0.7)
+
+
+## A banner over the lane it runs in, which you slid under and it, twice
+## your height, did not: more often than not that is its head. (The banner
+## rocks; the run is not touched.)
+func _troll_meets_banner() -> void:
+	var at := run.distance - _troll_distance
+	for chunk in track.nearby_chunks(at):
+		for o in chunk.obstacles:
+			if o.kind != "rope" or not is_instance_valid(o.node) or absf(o.x - _troll_lateral) > 1.3:
+				continue
+			var gap: float = o.s - at
+			if gap < 0.3 or gap > 1.3 or (o.node as Node).get_instance_id() == _troll_banner:
+				continue
+			_troll_banner = (o.node as Node).get_instance_id()
+			if _troll_rng.randf() < TROLL_BONK:
+				_troll_fall("bonk", 2.2)
+				gags.wobble(o, 0.07)
+				Sound.play("crate_push", 0.8)
+			return
 
 
 ## Follows the player's lane on a soft spring: it starts late, swings a
@@ -954,14 +1119,23 @@ func _cross_fork(direction: int) -> void:
 
 
 func _swing_troll(delta: float) -> void:
+	# Beside you, on the side with more road (and close in where the road is one lane, or it has you).
+	if player.lateral > 0.6:
+		_troll_side = -1.0
+	elif player.lateral < -0.6:
+		_troll_side = 1.0
+	var beside := TROLL_BESIDE
+	if run.over or player.gap_open or player.layout == "single":
+		beside = 0.4
+	var goal := player.lateral + _troll_side * beside
 	if not troll.visible:
-		_troll_lateral = player.lateral
+		_troll_lateral = goal
 		_troll_swing = 0.0
 		return
 	var steps := maxi(1, ceili(delta / (1.0 / 120.0)))
 	var dt := delta / steps
 	for i in steps:
-		var pull := (player.lateral - _troll_lateral) * TROLL_STIFFNESS - _troll_swing * TROLL_DAMPING
+		var pull := (goal - _troll_lateral) * TROLL_STIFFNESS - _troll_swing * TROLL_DAMPING
 		_troll_swing += pull * dt
 		_troll_lateral += _troll_swing * dt
 

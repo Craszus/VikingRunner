@@ -1,4 +1,4 @@
-# Viking Runner – fase 1 (greybox)
+# Viking Run – fase 1 (greybox)
 
 Spesifikasjon: https://claude.ai/artifact/GrKyANBh9DBeg7BXB4GK8k
 
@@ -110,8 +110,19 @@ Nytt i v0.21.0:
 - **Start i løp:** det er vei bak startpunktet, så du ser ikke under banen. Løpet tones inn fra svart.
 - **Kortere immunitet:** skjoldet etter å fortsette varer 1,5 s, startskjoldet 2/4/6 s, og blinkingen etter treff i 2D-delene 0,8 s.
 
+Nytt i v0.22.0:
+- **Nytt navn: Viking Run**, med ny logo og oppstartskjerm.
+- **Innganger og portaler:** nye modeller for gravhauger og langhus (`tools/blender/make_entrances.py`) som står i terrenget og passer med resten av verden.
+- **Husene står på bakken:** mosegrodd steinfot med gress nederst i stedet for en grå kant som stikker ut.
+- **Lange planker på broene:** plankene går over flere filer og overlapper, uten klare skiller mellom filene.
+- **Færre runer:** kortere rekker med større mellomrom.
+- **Sidespor:** vikingen vrir kroppen med banen når den svinger ut og inn igjen.
+- **2D-delene:** mer dybde og liv i bakgrunnen (parallaks i flere lag), solid hopp og dobbelthopp, klatring i stiger og tau, skyving av kasser, hopp på og skyving av fiender, veggskli, enkle miljøpuzzles, og vikingen kan bøye seg.
+- **Nytt troll:** bedre modell og bevegelser. Av og til løper små troll forbi og krasjer i skilt og tønner, og det store trollet snubler også. Støv og grus spruter fra føttene.
+- **Støv fra vikingen:** malte støvskyer og grus fra føttene, en større sky ved landing og en stripe når han sklir. På broene er det treflis.
+
 ## Oppdatering
-Spillet sjekker GitHub ved oppstart (siste release). Finnes det en nyere versjon, dukker knappen «Ny versjon … – oppdater» opp nederst ved start av et løp og når løpet er over. Trykk på den, så lastes den nye versjonen ned inne i spillet (med en grønn fremdriftslinje over knappen), og Androids installasjon åpnes av seg selv: ett trykk på «Installer», så er den lagt over den gamle (data beholdes). Første gang ber Android deg tillate at Viking Runner installerer apper. På Windows åpnes nedlastingssiden i stedet. Versjonen som kjører, står nederst til venstre. Ved ny versjon bumpes `config/version` i `project.godot` sammen med `version/code` og `version/name` i `export_presets.cfg`.
+Spillet sjekker GitHub ved oppstart (siste release). Finnes det en nyere versjon, dukker knappen «Ny versjon … – oppdater» opp nederst ved start av et løp og når løpet er over. Trykk på den, så lastes den nye versjonen ned inne i spillet (med en grønn fremdriftslinje over knappen), og Androids installasjon åpnes av seg selv: ett trykk på «Installer», så er den lagt over den gamle (data beholdes). Første gang ber Android deg tillate at Viking Run installerer apper. På Windows åpnes nedlastingssiden i stedet. Versjonen som kjører, står nederst til venstre. Ved ny versjon bumpes `config/version` i `project.godot` sammen med `version/code` og `version/name` i `export_presets.cfg`.
 
 ## Bygg
 Android (APK, debug-signert): `godot --headless --path . --export-debug Android build/VikingRunner.apk`

@@ -96,6 +96,8 @@ var loot := 0 ## coins a vette is running off with
 var hit_done := false ## this blow has already landed on something
 var crowd := 0.0 ## m/s the others push it aside (set by the section)
 var block_up := false ## the viking's shield is over his head
+var shoved_by := -1 ## the player's shield shove that last threw it (one throw per shove)
+var _drag := 7.0 ## how fast a knock back eases out (less after a shove: it slides further)
 var _want := 0.0 ## the speed it is after this tick
 var _snap := false ## ... taken at once (a leap), not eased into
 var _wait := 0.0 ## s until it may attack again
@@ -265,6 +267,24 @@ func shove(from_x: float) -> void:
 	hit_done = true
 
 
+## Thrown back by the player's shield shove towards `side` at about `speed`
+## m/s (how far by its weight), over edges too. Reels a moment after, but a
+## draug only staggers back.
+func push_off(side: int, speed: float) -> void:
+	var weight: float = {"wolf": 1.0, "vette": 1.15, "viking": 0.7, "draug": 0.3, "volve": 0.8}[kind]
+	vel = Vector2(side * speed * weight, 3.0 * weight)
+	_knock = 0.55
+	_drag = 2.0
+	if kind != "draug":
+		stagger(0.6 + 0.3 * weight)
+	elif state == "swing" or state == "windup":
+		state = "rest"
+		move = ""
+		timer = 0.6
+		_follow = ""
+	hit_done = true
+
+
 ## Parried, or its guard broken: it reels for `time` s, wide open.
 func stagger(time: float) -> void:
 	state = "stagger"
@@ -340,8 +360,10 @@ func step(dt: float, s: PlatformSection) -> void:
 		_glint = false
 		var red: bool = MOVES.has(move) and MOVES[move].kind != "hit"
 		s.fx.star(pos + Vector2(dir * 0.35, size.y * 0.95), TELL_RED if red else Color(1.0, 0.97, 0.8), 0.5, 0.2)
+	if _knock <= 0.0:
+		_drag = 7.0
 	if _knock > 0.0:
-		vel.x *= exp(-dt * 7.0) # thrown back: fast at first, easing out
+		vel.x *= exp(-dt * _drag) # thrown back: fast at first, easing out
 	elif _snap or not on_floor:
 		if _snap:
 			vel.x = _want

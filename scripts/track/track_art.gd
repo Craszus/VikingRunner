@@ -40,6 +40,7 @@ render_mode diffuse_toon, specular_disabled;
 uniform sampler2D wood : source_color, filter_linear_mipmap_anisotropic, repeat_enable;
 uniform sampler2DArray layers : source_color, filter_linear_mipmap, repeat_enable;
 uniform float grass_layer = 3.0;
+uniform float rock_layer = 5.0;
 //FADE_UNIFORMS
 // Deck planks only (the copy's custom w is 1): where on the plank, and its
 // half size, in metres. Zero for everything else.
@@ -65,7 +66,21 @@ void vertex() {
 }
 void fragment() {
 	//FADE_FRAGMENT
-	if (UV.y > 2.5) {
+	if (UV.y > 1.5 && UV.y < 2.5) {
+		// The stone footing of a house (TrackArt._mark_turf): dark weathered
+		// stone, mossy, the grass of the ground growing up round its foot so
+		// the house stands in the land rather than on it.
+		vec2 q = vec2(UV.x, roof_y * 0.5);
+		vec4 k = texture(layers, vec3(q * 0.9, rock_layer));
+		vec3 tint = pow(COLOR.rgb, vec3(2.2));
+		vec3 stone = k.rgb * tint * 1.25;
+		vec4 g = texture(layers, vec3(vec2(UV.x * 0.5, roof_y * 0.35), grass_layer));
+		float moss = smoothstep(0.42, 0.62, k.a * 0.5 + (0.45 - roof_y) * 0.9);
+		stone = mix(stone, vec3(0.09, 0.12, 0.05) * (0.7 + k.a), moss * 0.6);
+		float grass = smoothstep(0.22, -0.05, roof_y + (g.a - 0.5) * 0.35 + (k.a - 0.5) * 0.2);
+		ALBEDO = mix(stone, g.rgb * 0.85, grass);
+		ROUGHNESS = 1.0;
+	} else if (UV.y > 2.5) {
 		// The turf of a roof (TrackArt._mark_turf): the grass of the ground,
 		// lumpy and tufted, darker and damper down at the eaves, the light
 		// catching it towards the ridge, in patches sun-dried or lush.
@@ -468,6 +483,7 @@ static func material(far := false, solid := false) -> ShaderMaterial:
 			m.set_shader_parameter("wood", load("res://textures/track_wood.png"))
 			m.set_shader_parameter("layers", load("res://textures/env/ground_layers.png"))
 			m.set_shader_parameter("grass_layer", Envs.layer("grass"))
+			m.set_shader_parameter("rock_layer", Envs.layer("rock"))
 		_materials[far] = m
 	return _materials[far]
 
@@ -501,6 +517,7 @@ static func mesh(name: String, far := false) -> Mesh:
 ## gets UVs of its own, over TURF_V, in metres along and across the roof:
 ## SHADER paints it with the grass of the ground, not flat.
 const TURF_V := 3.0 ## UV.y of roof turf starts here (wood stays under 1)
+const FOOT_V := 2.0 ## UV.y of a house's stone footing
 static func _mark_turf(arrays: Array) -> void:
 	var verts: PackedVector3Array = arrays[Mesh.ARRAY_VERTEX]
 	var colours: PackedColorArray = arrays[Mesh.ARRAY_COLOR]
@@ -510,11 +527,21 @@ static func _mark_turf(arrays: Array) -> void:
 	for i in verts.size():
 		var c := colours[i]
 		var v := verts[i]
-		if v.y > 1.9 and c.g >= c.r * 0.92 and c.g > c.b * 1.3:
+		var grey := maxf(c.r, maxf(c.g, c.b)) - minf(c.r, minf(c.g, c.b)) < 0.125 and c.r > 0.3
+		if v.y < 0.6 and grey:
+			# The stone footing: reaches well down into the ground (the land
+			# is not flat under a house), and is painted as mossy stone that
+			# the grass grows up round (FOOT_V).
+			if v.y < -0.1:
+				v.y = -0.9
+				verts[i] = v
+			uvs[i] = Vector2((v.x + v.z) * 0.5, FOOT_V)
+		elif v.y > 1.9 and c.g >= c.r * 0.92 and c.g > c.b * 1.3:
 			# Across the roof: the way up the slope, measured on the slope.
 			var up := absf(v.z) * 1.25
 			uvs[i] = Vector2(v.x * 0.42, TURF_V + up * 0.42)
 	arrays[Mesh.ARRAY_TEX_UV] = uvs
+	arrays[Mesh.ARRAY_VERTEX] = verts
 
 
 ## One copy of a piece, as a node.
@@ -642,8 +669,11 @@ static func surface(frame: Callable, x: Callable, lift: Callable, o: float) -> T
 ## length, colour and lie, so no two strips share their joints. Some are old
 ## and dark, some new and pale, a few lie askew or are pieced from two short
 ## boards. The tops stay within 2 cm of the surface the game walks on.
+## `long`: the band is several lanes wide and laid as a carpenter would, with
+## long boards right across, their joints staggered from row to row (none
+## lines up with the lanes), not one short board per lane with a seam between.
 static func planks(batch: Batch, rng: RandomNumberGenerator, frame: Callable, x: Callable, width: Callable,
-		lift: Callable, from: float, to: float, ragged := 0) -> void:
+		lift: Callable, from: float, to: float, ragged := 0, long := false) -> void:
 	var span := to - from
 	var rows := maxi(1, roundi(span / PLANK_PITCH))
 	var shares := PackedFloat32Array()
@@ -680,8 +710,10 @@ static func planks(batch: Batch, rng: RandomNumberGenerator, frame: Callable, x:
 		var at := surface(frame, x, lift, mid)
 		var gap := rng.randf_range(0.015, 0.075)
 		var deep := (pitch - gap) / PLANK_WIDTH
+		if long:
+			_long_row(batch, rng, at, left, right, deep)
 		# Now and then two short boards instead of one long one.
-		if w > 1.6 and rng.randf() < 0.08:
+		elif w > 1.6 and rng.randf() < 0.08:
 			var cut := lerpf(left, right, rng.randf_range(0.3, 0.7))
 			var open := rng.randf_range(0.01, 0.03)
 			_plank(batch, rng, at, left, cut - open, deep)
@@ -691,6 +723,23 @@ static func planks(batch: Batch, rng: RandomNumberGenerator, frame: Callable, x:
 
 
 const PLANK_WIDTH := 0.66 ## the plank mesh, along the road
+const LONG_BOARD := Vector2(1.9, 3.7) ## m: how long the boards of a wide deck are
+
+## One row of a wide deck: boards between LONG_BOARD long, butted end to end
+## at joints that fall anywhere, a short one where the row runs out.
+static func _long_row(batch: Batch, rng: RandomNumberGenerator, at: Transform3D, left: float, right: float,
+		deep: float) -> void:
+	var a := left
+	while right - a > LONG_BOARD.y:
+		var cut := a + rng.randf_range(LONG_BOARD.x, LONG_BOARD.y)
+		# Never leave a stub at the end of the row.
+		if right - cut < 1.2:
+			cut = right - rng.randf_range(1.2, 1.8)
+		var open := rng.randf_range(0.008, 0.03)
+		_plank(batch, rng, at, a, cut - open * 0.5, deep * rng.randf_range(0.93, 1.0))
+		a = cut + open * 0.5
+	_plank(batch, rng, at, a, right, deep * rng.randf_range(0.93, 1.0))
+
 
 static func _plank(batch: Batch, rng: RandomNumberGenerator, at: Transform3D, left: float, right: float,
 		deep: float) -> void:

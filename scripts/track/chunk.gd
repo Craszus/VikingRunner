@@ -573,12 +573,17 @@ func add_village(gate_at: float, lane_width: float, title := "LANDSBY") -> void:
 	var middle := local_frame(gate_at + 12.0)
 	_attach(TrackArt.piece("cliff", middle * Transform3D(Basis.from_scale(Vector3((outer - inner) * 0.5, 1.0, 25.0)),
 			Vector3(side * (inner + outer) * 0.5, -TrackArt.DECK - 0.02, 0.0))))
+	# What the gate is (a hall, a mound) takes up ground of its own.
+	var entrance: String = Levels.at(gate.get("level", 0)).entrance
+	var taken := PlatformArt.entrance_reach(entrance)
 	for i in 6:
 		var at := gate_at + 4.0 + i * 5.0
 		for z_side: float in [-1.0, 1.0]:
 			var x := road_x + z_side * 5.5 + side * (2.0 if i > 2 else 0.0)
 			if absf(x) < lane_width * 2.5:
 				continue # never on the main road
+			if at - gate_at - 3.1 < taken.y and absf(x - road_x) - 2.6 < taken.x:
+				continue # nor in the gate's own building
 			var size := 0.7 + fmod(at * 1.7 + z_side, 2.5) * 0.08
 			var frame := local_frame(at)
 			# The door faces the village road.
@@ -607,8 +612,9 @@ func add_village(gate_at: float, lane_width: float, title := "LANDSBY") -> void:
 	Shapes.make_fading(pole)
 	_attach(pole)
 	_add_sign(title, post.translated_local(Vector3(side * 0.35, 2.55, 0.0)), side)
-	# The name on a board over the gate.
-	_add_sign(title, local_frame(gate_at).translated_local(Vector3(lane_x_at(side, lane_width, gate_at), 5.0, 0.15)), 0)
+	# The name on a board over the gate's doorway.
+	_add_sign(title, local_frame(gate_at).translated_local(
+			Vector3(lane_x_at(side, lane_width, gate_at), 0.0, 0.0) + PlatformArt.entrance_sign(entrance)), 0)
 
 
 const SIGN_BOARD := Color(0.42, 0.27, 0.15)
@@ -958,13 +964,13 @@ func _build_ground(lane_width: float) -> void:
 	var out := gap_side()
 	var full := func(o: float) -> float: return _width_at(o, lw)
 	var edge := func(o: float) -> float: return _width_at(o, lw) * 0.5
-	var bands: Array = [] # [centre x, width, ragged side]
+	var bands: Array = [] # [centre x, width, ragged side, long boards across lanes]
 	var lines: Array = [] # x of each beam under the deck
 	var centre := 0.0 # of the trestles
 	var carried := full # width the trestles carry
 	if out != 0:
 		# The two lanes that stay; set_gap() builds the one that splits off.
-		bands = [[_const(0.0), _const(lw), 0], [_const(-out * lw), _const(lw), -out]]
+		bands = [[_const(-out * lw * 0.5), _const(lw * 2.0), -out, true]]
 		lines = [_const(-out * lw * 0.5), _const(-out * (lw * 1.5 - 0.45)), _const(out * (lw * 0.5 - 0.35))]
 		centre = -out * lw * 0.5
 		carried = _const(lw * 2.0)
@@ -987,14 +993,13 @@ func _build_ground(lane_width: float) -> void:
 			lines.append(_const(way * (lw * 0.5 - 0.35)))
 			lines.append(func(o: float) -> float: return way * maxf(edge.call(o) - 0.45, lw * 0.5 - 0.1))
 	else:
-		for lane: int in [-1, 0, 1]:
-			bands.append([_const(lane * lw), _const(lw), lane])
+		bands.append([_const(0.0), _const(lw * 3.0), 2, true])
 		lines = [_const(-lw * 0.5), _const(lw * 0.5), _const(-lw * 1.5 + 0.45), _const(lw * 1.5 - 0.45)]
 	if kind == "fork":
 		_fork_bands(bands, lines, lw)
 	var far := TrackArt.far_begin()
 	for band: Array in bands:
-		TrackArt.planks(deck, rng, local_frame, band[0], band[1], none, 0.0, length, band[2])
+		TrackArt.planks(deck, rng, local_frame, band[0], band[1], none, 0.0, length, band[2], band.size() > 3 and band[3])
 		TrackArt.far_strip(far, rng, local_frame, band[0], band[1], none, 0.0, length)
 	add_child(TrackArt.far_deck(far))
 	deck.range_end = TrackArt.LOD_AT
@@ -1084,10 +1089,9 @@ func _fork_bands(bands: Array, lines: Array, lw: float) -> void:
 		var t := clampf((o - FORK_STEM) / FORK_BEND, 0.0, 1.0)
 		return lw * 1.5 - 2.0 * FORK_OFFSET * smoothstep(0.0, 1.0, t)
 	bands.clear()
-	for lane: int in [-1, 0, 1]:
-		var left := func(o: float) -> float: return maxf(lane * lw - lw * 0.5, clip.call(o))
-		bands.append([func(o: float) -> float: return (left.call(o) + lane * lw + lw * 0.5) * 0.5,
-			func(o: float) -> float: return lane * lw + lw * 0.5 - left.call(o), lane])
+	var left := func(o: float) -> float: return maxf(-lw * 1.5, clip.call(o))
+	bands.append([func(o: float) -> float: return (left.call(o) + lw * 1.5) * 0.5,
+		func(o: float) -> float: return lw * 1.5 - left.call(o), 2, true])
 	var kept: Array = []
 	for line: Callable in lines:
 		# Out of sight under the first branch until it is clear of it.

@@ -6,7 +6,7 @@ tools/comfy/ui_paint.py) into the textures the menus are drawn with
   textures/ui/ui_key_tall.jpg   ... and upright
   textures/ui/ui_map_wide.jpg   the chapter map, lying
   textures/ui/ui_map_tall.jpg   ... and upright
-  textures/ui/ui_logo.png       the VIKING RUNNER logo
+  textures/ui/ui_logo.png       the VIKING RUN logo
   textures/ui/ui_atlas.png      icons, the button faces (nine-slices, drawn
                                 here), the slider knob and small symbols
   scripts/ui/ui_atlas.gd        where each piece lies (UiAtlas)

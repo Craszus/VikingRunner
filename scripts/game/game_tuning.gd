@@ -134,3 +134,27 @@ func speed_share(time: float) -> float:
 @export var pf_rune_coins := 25 ## coins per rune found, paid at the way out
 @export var pf_all_runes_bonus := 100 ## coins for finding all three
 @export var pf_exit_distance := 200.0 ## m added to the score for finishing a section
+@export_subgroup("Platformer feel")
+## Gravity times this near the top of a jump while the button is held: a
+## moment of hang time at the apex.
+@export var pf_apex_gravity := 0.55
+@export var pf_apex_band := 2.2 ## m/s: how close to standing still (up or down) counts as the apex
+@export var pf_fast_fall := 1.7 ## gravity times this (on top of pf_fall_gravity) holding down in the air
+@export var pf_fast_fall_max := 24.0 ## m/s: the fall speed then
+@export var pf_air_jumps := 1 ## jumps in the air before landing (double jump)
+@export var pf_double_jump_height := 1.7 ## m, holding the button
+@export var pf_wall_slide_speed := 2.4 ## m/s: the most you slide down a wall you press into
+@export var pf_wall_jump_x := 6.8 ## m/s away from the wall
+@export var pf_wall_jump_height := 2.0 ## m
+@export var pf_wall_lock := 0.16 ## s after a wall jump in which you cannot steer back into the wall
+@export var pf_wall_coyote := 0.1 ## s after letting go of a wall when a wall jump still counts
+@export var pf_crouch_height := 0.95 ## m: the player's box crouched
+@export var pf_crouch_speed := 2.4 ## m/s crouch-walking
+@export var pf_push_accel := 5.0 ## m/s²: how slowly a crate gets going (its weight)
+@export var pf_climb_snap := 9.0 ## m/s you slide sideways onto the middle of a ladder you grab
+@export var pf_stomp_bounce := 1.3 ## m bounce off an enemy you land on
+@export var pf_stomp_bounce_high := 3.0 ## m ... holding jump
+@export var pf_stomp_stun := 1.1 ## s an enemy you land on (and do not beat) reels
+@export var pf_shove_time := 0.28 ## s a shield shove (shield up + axe) lasts
+@export var pf_shove_speed := 9.0 ## m/s it throws an enemy back (light ones further, a draug barely)
+@export var pf_shove_cool := 0.55 ## s between shoves

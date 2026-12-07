@@ -243,7 +243,7 @@ static func character(name: String) -> Node3D:
 	else:
 		dress(model)
 	for anim: AnimationPlayer in model.find_children("*", "AnimationPlayer", true, false):
-		for loop: String in ["run", "idle", "slide", "walk", "climb"]:
+		for loop: String in ["run", "idle", "slide", "walk", "climb", "crouch", "crouch_walk", "fall", "wall_slide", "push"]:
 			if anim.has_animation(loop):
 				anim.get_animation(loop).loop_mode = Animation.LOOP_LINEAR
 	return model

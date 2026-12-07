@@ -4,7 +4,8 @@ Run:  blender -b art/generated/viking/viking_mesh.blend --python tools/blender/v
 
 Takes the parts from viking_build.py (body, cape, shield, axe), joins them into
 one skinned mesh with one material and writes models/characters/viking.glb with
-the animations run, walk, idle, jump, slide, climb, attack, hurt (30 fps).
+the animations run, walk, idle, jump, slide, climb, attack(2, 3), hurt, and for the
+2D sections crouch, crouch_walk, double_jump, fall, wall_slide, push (30 fps).
 With `sheet.png` it also renders pose sheets: `what` is "poses" (rig test
 poses) or a comma list of animation names.
 

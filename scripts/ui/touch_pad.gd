@@ -50,10 +50,12 @@ static func read() -> Dictionary:
 
 
 ## Which directions a stick position holds: {left, right, up, down}.
+## Down holds on a slant too (down and to a side together), so you can
+## crouch-walk with the stick; up needs a straighter push (ladders).
 static func directions(v: Vector2) -> Dictionary:
 	var vertical := absf(v.y) > absf(v.x) * 0.8
 	return {"left": v.x < -DEAD_X, "right": v.x > DEAD_X,
-		"up": v.y < -DEAD_Y and vertical, "down": v.y > DEAD_Y and vertical}
+		"up": v.y < -DEAD_Y and vertical, "down": v.y > DEAD_Y and absf(v.y) > absf(v.x) * 0.45}
 
 
 func _ready() -> void:

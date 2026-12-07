@@ -338,6 +338,106 @@ def hurt(t, u):
     return p
 
 
+def crouch(t, u):
+    """Down on his haunches (the 2D sections' crouch): low, leaning in, ready."""
+    a = TAU * u
+    b = sin(a)
+    p = {}
+    foot(p, "L", fwd=0.17, side=0.07, yaw=12, knee=0.03)
+    foot(p, "R", fwd=-0.16, side=0.07, yaw=16, pitch=30, knee=0.03)
+    p["hips"] = (compose(rx(26), rz(-6)), (0, 0.07, -0.5 - 0.012 * b))
+    p["spine"] = rx(16 + 1.2 * b)
+    p["chest"] = rx(8 - 1.5 * b)
+    p["neck"] = rx(-20)
+    p["head"] = rx(-22 + 1.0 * b)
+    p["beard"] = rx(-8 + 2.0 * sin(2 * a))
+    arm(p, "L", down=64, fwd=34, elbow=60 + 2 * b, fist=55, twist=10)
+    arm(p, "R", down=62, fwd=28, elbow=64 + 2 * b, fist=88, chop=14, twist=8)
+    cape(p, lift=3, flutter=1.5, phase=a * 2, spread=6)
+    p["shield"] = rx(-4)
+    return p
+
+
+def crouch_walk(t, u):
+    """Sneaking along low under something."""
+    p = gait(u, reach=0.26, lift=0.1, stance=0.6, kick=26, toe_off=28, strike=-10, drop=0.38, bounce=0.012,
+             lean=56, hip_yaw=6, chest_yaw=10, swing=16, elbow=58, axe_elbow=60, cape_lift=4, flutter=2,
+             head_up=62, twist=10, back=0.02, flare=64)
+    return p
+
+
+def double_jump(t, u):
+    """The jump in the air: knees pulled up tight (the game turns him over in
+    a somersault meanwhile), then opening out to fall. 0.42 s, held."""
+    k = ch(t, (0, 0.25), (0.07, 1.0), (0.28, 1.0), (0.42, 0.3))
+    p = {}
+    foot(p, "L", fwd=0.08 + 0.26 * k, up=0.1 + 0.5 * k, pitch=18, yaw=6, toe=0.0, knee=0.02)
+    foot(p, "R", fwd=0.0 + 0.24 * k, up=0.08 + 0.46 * k, pitch=30, yaw=6, toe=0.0, knee=0.02)
+    p["hips"] = (compose(rx(8 + 26 * k)), (0, 0, 0.04 * k))
+    p["spine"] = rx(8 + 20 * k)
+    p["chest"] = rx(8 * k)
+    p["neck"] = rx(8 * k)
+    p["head"] = rx(-6 + 14 * k)
+    p["beard"] = rx(-12 + 6 * k)
+    arm(p, "L", down=46 + 26 * k, fwd=64 - 20 * k, elbow=36 + 64 * k, fist=60, twist=10)
+    arm(p, "R", down=44 + 26 * k, fwd=54 - 10 * k, elbow=46 + 56 * k, fist=88, chop=10)
+    cape(p, lift=18 + 12 * k, flutter=6, phase=t * 30, spread=10 * k)
+    p["shield"] = rx(-3 * k)
+    return p
+
+
+def fall(t, u):
+    """Coming down: legs reaching for the ground, arms out, the cape streaming up."""
+    a = TAU * u
+    p = {}
+    foot(p, "L", fwd=0.13, up=0.12 + 0.025 * sin(a), pitch=-6, yaw=4, toe=0.0)
+    foot(p, "R", fwd=-0.09, up=0.2 + 0.025 * sin(a + 1.3), pitch=22, yaw=4, toe=0.0)
+    p["hips"] = (compose(rx(8), rz(-4)), (0, 0, -0.02))
+    p["spine"] = rx(4)
+    p["chest"] = compose(rx(-4 + 1.5 * sin(2 * a)), rz(6))
+    p["neck"] = rx(4)
+    p["head"] = rx(8)
+    p["beard"] = rx(-20 + 4 * sin(2 * a))
+    arm(p, "L", down=36 + 4 * sin(2 * a), fwd=30, elbow=36, fist=45, twist=10)
+    arm(p, "R", down=34 + 4 * sin(2 * a + 1.0), fwd=14, elbow=44, fist=88, chop=10)
+    cape(p, lift=30, flutter=8, phase=a * 3, spread=10)
+    p["shield"] = rx(2)
+    return p
+
+
+def wall_slide(t, u):
+    """Sliding down a wall he faces: a hand flat on it above, a boot braced on
+    it, looking down over his shoulder for the way off."""
+    a = TAU * u
+    w = sin(2 * a)
+    p = {}
+    foot(p, "L", fwd=0.3, up=0.44, pitch=-36, yaw=0, toe=0.0, knee=0.05)
+    foot(p, "R", fwd=0.04, up=0.1, pitch=32, yaw=8, toe=0.0)
+    p["hips"] = (compose(rx(-6), rz(10)), (0, 0.06, 0.0))
+    p["spine"] = rx(-4)
+    p["chest"] = compose(rx(-6 + 1.0 * w), rz(14))
+    p["neck"] = rx(10)
+    p["head"] = compose(rx(18), rz(-26))
+    p["beard"] = rx(-6 + 3 * w)
+    arm(p, "L", down=42, fwd=104 + 2 * w, elbow=34, fist=15, twist=-10, shrug=12)
+    arm(p, "R", down=58, fwd=56, elbow=42, fist=88, chop=6)
+    cape(p, lift=8 + 3 * w, flutter=4, phase=a * 2, sway=3 * sin(a))
+    p["shield"] = rx(-2)
+    return p
+
+
+def push(t, u):
+    """Leaning his weight into something heavy, both hands on it, short
+    straining steps (also the shield shove, with the shield brought round)."""
+    a = TAU * u
+    p = gait(u, reach=0.2, lift=0.08, stance=0.7, kick=18, toe_off=36, strike=-6, drop=0.14, bounce=0.01,
+             lean=62, hip_yaw=4, chest_yaw=6, swing=0, elbow=40, axe_elbow=40, cape_lift=3, flutter=2,
+             head_up=56, twist=6, back=0.36)
+    arm(p, "L", down=74, fwd=128 + 4 * sin(a), elbow=34, twist=10, fist=20, shrug=16)
+    arm(p, "R", down=72, fwd=124 + 4 * sin(a + pi), elbow=40, twist=8, fist=88, chop=-20, shrug=16)
+    return p
+
+
 def _at(fn, t, length):
     return fn(t, t / length)
 
@@ -353,9 +453,15 @@ TEST_POSES = {
     "attack2": attack2(0.17, 0),
     "attack3": attack3(0.22, 0),
     "climb": climb(0, 0.25),
+    "crouch": crouch(0, 0),
+    "crouch_walk": crouch_walk(0, 0.25),
+    "double_jump": double_jump(0.15, 0),
+    "fall": fall(0, 0),
+    "wall_slide": wall_slide(0, 0),
+    "push": push(0, 0.25),
 }
 
-LOOPS = ("run", "walk", "idle", "slide", "climb")
+LOOPS = ("run", "walk", "idle", "slide", "climb", "crouch", "crouch_walk", "fall", "wall_slide", "push")
 # name: (frames at 30 fps, pose(t seconds, u 0..1))
 ANIMATIONS = {
     "run": (16, run),
@@ -368,4 +474,11 @@ ANIMATIONS = {
     "attack2": (9, attack2),
     "attack3": (14, attack3),
     "hurt": (10, hurt),
+    # The 2D sections.
+    "crouch": (60, crouch),
+    "crouch_walk": (16, crouch_walk),
+    "double_jump": (13, double_jump),
+    "fall": (20, fall),
+    "wall_slide": (24, wall_slide),
+    "push": (26, push),
 }

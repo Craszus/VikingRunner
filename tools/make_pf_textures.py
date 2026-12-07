@@ -284,6 +284,92 @@ def made():
     fy = smooth(np.minimum(np.arange(hh), hh - 1 - np.arange(hh)) / (hh * 0.45))[:, None]
     fx = smooth(np.minimum(np.arange(ww), ww - 1 - np.arange(ww)) / (ww * 0.3))[None, :]
     out["mist"] = np.dstack([np.ones((hh, ww, 3)), np.clip(m * 1.3, 0, 1) * fy * fx])
+    out.update(life())
+    return out
+
+
+# --- The life of the background (PfBatch.move) -------------------------------
+
+FRAME_W = 96 ## a frame of the birds and the bats, side by side in one piece
+
+
+def _drawn(size, draw, scale=4, blur=0.0):
+    """A piece drawn with PIL at `scale` times its size, then made smaller
+    (soft edges): draw(d, s) gets the ImageDraw and the scale."""
+    from PIL import ImageDraw
+    w, h = size
+    im = Image.new("RGBA", (w * scale, h * scale), (0, 0, 0, 0))
+    draw(ImageDraw.Draw(im), scale)
+    im = im.resize((w, h), Image.LANCZOS)
+    if blur:
+        im = im.filter(ImageFilter.GaussianBlur(blur))
+    return np.asarray(im, float) / 255.0
+
+
+def _bird(d, s, x0, wing):
+    """A bird seen from the side, flying left, in a frame from x0: `wing` 1
+    up, 0 level, -1 down. Light grey with dark ink, so it can be tinted dark
+    (ravens) or left light (gulls)."""
+    ink = (24, 20, 18, 255)
+    body = (200, 200, 204, 255)
+    cx, cy = (x0 + 48) * s, 26 * s
+    # Where the wing bends and where it ends, for each beat.
+    elbow_y = {1: -12, 0: -3, -1: 4}[wing]
+    tip_y = {1: -20, 0: 2, -1: 16}[wing]
+    for colour, grow in ((ink, 2.0), (body, 0.0)):
+        g = grow * s
+        for side in (-1, 1):
+            # Each wing a curved blade: thick at the shoulder, thin at the tip.
+            shoulder = (cx + side * 4 * s, cy)
+            elbow = (cx + side * 18 * s, cy + elbow_y * s)
+            tip = (cx + side * (41 if wing != 1 else 36) * s, cy + tip_y * s)
+            d.polygon([(shoulder[0], shoulder[1] - 3 * s - g), (elbow[0], elbow[1] - 2.5 * s - g),
+                       (tip[0] + side * g, tip[1] - g), (elbow[0] + side * 2 * s, elbow[1] + 3 * s + g),
+                       (shoulder[0], shoulder[1] + 4 * s + g)], fill=colour)
+        d.ellipse((cx - 6 * s - g, cy - 5 * s - g, cx + 6 * s + g, cy + 6 * s + g), fill=colour)
+        # Head and tail, so it reads as flying sideways.
+        d.ellipse((cx - 11 * s - g, cy - 6 * s - g, cx - 3 * s + g, cy + 1 * s + g), fill=colour)
+        d.polygon([(cx + 4 * s, cy - 1 * s - g), (cx + 14 * s + g, cy + 1 * s - g), (cx + 14 * s + g, cy + 5 * s + g),
+                   (cx + 4 * s, cy + 4 * s + g)], fill=colour)
+    d.polygon([(cx - 10 * s, cy - 4 * s), (cx - 16 * s, cy - 2 * s), (cx - 10 * s, cy)], fill=ink)
+
+
+def _bat(d, s, x0, wing):
+    """A bat, front on: dark with webbed wings, three beats like the birds."""
+    ink = (16, 14, 16, 255)
+    cx, cy = (x0 + 48) * s, 22 * s
+    tip_y = cy - wing * 14 * s
+    for side in (-1, 1):
+        tip = (cx + side * 40 * s, tip_y)
+        mid = (cx + side * 22 * s, cy - wing * 8 * s - 6 * s)
+        d.polygon([(cx, cy - 4 * s), mid, tip, (cx + side * 33 * s, tip_y + 9 * s), (cx + side * 25 * s, cy + 3 * s - wing * 4 * s),
+                   (cx + side * 15 * s, cy + 8 * s - wing * 3 * s), (cx, cy + 6 * s)], fill=ink)
+    d.ellipse((cx - 6 * s, cy - 8 * s, cx + 6 * s, cy + 9 * s), fill=ink)
+    d.polygon([(cx - 5 * s, cy - 6 * s), (cx - 4 * s, cy - 13 * s), (cx - 1 * s, cy - 7 * s)], fill=ink)
+    d.polygon([(cx + 5 * s, cy - 6 * s), (cx + 4 * s, cy - 13 * s), (cx + 1 * s, cy - 7 * s)], fill=ink)
+
+
+def life():
+    """Birds and bats (three frames each, FRAME_W apart), a falling leaf, a
+    streak of falling water and a drop."""
+    out = {}
+    out["bird"] = _drawn((FRAME_W * 3, 48), lambda d, s: [_bird(d, s, i * FRAME_W, w) for i, w in enumerate((1, 0, -1))])
+    out["bat"] = _drawn((FRAME_W * 3, 48), lambda d, s: [_bat(d, s, i * FRAME_W, w) for i, w in enumerate((1, 0, -1))])
+
+    def leaf(d, s):
+        ink = (60, 34, 14, 255)
+        d.polygon([(4 * s, 20 * s), (14 * s, 6 * s), (30 * s, 3 * s), (26 * s, 16 * s), (12 * s, 26 * s)], fill=ink)
+        d.polygon([(7 * s, 19 * s), (15 * s, 8 * s), (27 * s, 6 * s), (24 * s, 15 * s), (12 * s, 23 * s)],
+                  fill=(232, 160, 60, 255))
+        d.line([(6 * s, 21 * s), (26 * s, 6 * s)], fill=ink, width=s)
+    out["leaf"] = _drawn((32, 30), leaf)
+    n = 160
+    ys = np.arange(n)[:, None] / (n - 1)
+    xs = np.arange(20)[None, :] / 19.0
+    across = np.clip(1 - np.abs(xs - 0.5) * 2, 0, 1) ** 1.5
+    along = np.sin(np.pi * ys) ** 0.7
+    out["streak"] = np.dstack([np.ones((n, 20, 3)), across * along])
+    out["drop"] = _drawn((12, 24), lambda d, s: d.ellipse((3 * s, 4 * s, 9 * s, 22 * s), fill=(220, 236, 244, 230)), blur=0.4)
     return out
 
 

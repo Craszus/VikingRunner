@@ -226,6 +226,7 @@ func step_enemies(dt: float, me: Rect2) -> void:
 				b.crowd += push
 	var hits := striking()
 	var blade := Rect2(s.pos.x + (0.0 if s.facing > 0 else -reach), s.pos.y + 0.3, reach, 1.3 if index < 2 else 1.6)
+	var shove := Rect2(s.pos.x + (-0.1 if s.facing > 0 else -1.35), s.pos.y + 0.1, 1.45, 1.6)
 	for e in enemies:
 		if e.gone:
 			continue
@@ -237,12 +238,19 @@ func step_enemies(dt: float, me: Rect2) -> void:
 			e.hit_swing = s._swing
 			_axe_hits(e)
 			continue
+		# A shield shove throws back whatever is in front (once per shove).
+		if s.shove_time > 0.0 and e.shoved_by != s.shoves and e.hittable() and shove.intersects(r):
+			e.shoved_by = s.shoves
+			_shoved(e)
+			continue
+		# Landing on it from above: a stomp, also while it reels.
+		if me.intersects(r) and s.vel.y < 0.0 and s.pos.y > e.pos.y + e.size.y * 0.5 and e.hittable():
+			_stomp(e)
+			continue
 		if not e.harmful():
 			continue
 		if me.intersects(r):
-			if s.vel.y < 0.0 and s.pos.y > e.pos.y + e.size.y * 0.5:
-				_stomp(e)
-			elif s._shielded(e.pos.x):
+			if s._shielded(e.pos.x):
 				if e.attacking() and _parry_now():
 					_parry(e)
 				else:
@@ -317,11 +325,12 @@ func _killed(e: PlatformEnemy, at: Vector2) -> void:
 		Sound.play("coin", 1.2)
 
 
+## Landed on an enemy: it is hurt and reels (stunned), and you bounce off.
 func _stomp(e: PlatformEnemy) -> void:
 	var at := Vector2(s.pos.x, e.pos.y + e.size.y)
 	var result := e.take_hit(s.pos.x, true)
-	s.vel.y = sqrt(2.0 * s.tuning.pf_gravity * 1.2)
-	s._cut = true
+	s.stomp_bounce()
+	s.pos.y = maxf(s.pos.y, e.pos.y + e.size.y * 0.6)
 	if result == 0:
 		# Onto his raised shield.
 		Sound.play("shield_block", 0.95)
@@ -329,11 +338,30 @@ func _stomp(e: PlatformEnemy) -> void:
 		return
 	Sound.play("hit", 1.3)
 	fx.star(at, Color(1.0, 0.98, 0.9), 0.5)
+	fx.ring(at, Color(1.0, 0.95, 0.8, 0.8), 0.2, 4.0, 0.2, true)
 	fx.dust(at, 3)
 	fx.shake(0.25)
 	hit_stop(s.tuning.pf_hit_stop)
+	Settings.buzz(30)
 	if result == 2 and not e.alive:
 		_killed(e, at)
+	elif e.alive and e.state != "bones":
+		e.stagger(s.tuning.pf_stomp_stun)
+		e.vel = Vector2(0.0, 0.0)
+
+
+## Thrown back by a shield shove: light ones fly, a draug barely gives way;
+## over an edge they fall. Their attack is spent and they reel a moment.
+func _shoved(e: PlatformEnemy) -> void:
+	var at := s.pos + Vector2(s.facing * 0.6, 1.0)
+	e.push_off(s.facing, s.tuning.pf_shove_speed)
+	Sound.play("shield_block", 0.65)
+	Sound.play("hit", 0.9)
+	fx.sparks(at, Vector2(s.facing, 0.4), 6)
+	fx.star(at, Color(1.0, 0.95, 0.8), 0.5)
+	fx.shake(0.3)
+	hit_stop(s.tuning.pf_hit_stop)
+	Settings.buzz(35)
 
 
 ## The shield is up and came up only just now.

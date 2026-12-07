@@ -13,7 +13,12 @@ extends RefCounted
 ##   r  rune    o  coin    +  heart
 ##   F  checkpoint                           S  start   X  way out
 ##   p  lever that opens every G gate        q  lever that opens every K gate
-##   G K  gates: solid until their lever is pulled
+##   G K  gates: solid until their lever is pulled (or a plate is held down)
+##   _  pressure plate: holds every G gate open while you, a crate or an
+##      enemy stands on it                 ~  the same for the K gates
+##   D  drawbridge: a deck that is only there while the G gates are open
+##   E  the same for the K gates
+##   1-9  a hint: shown the first time you come by (the level's "hints")
 ##   h  hearth   s  shield on the wall   t  torch     (decoration only)
 ##   . or space: empty
 
@@ -23,7 +28,8 @@ var entrance := "longhouse"
 var width := 0
 var height := 0
 var rows: Array[String] = [] ## bottom row first
-var open_gates := {} ## "G" / "K": true once their lever is pulled
+var open_gates := {} ## "G" / "K": true once their lever is pulled, or while a plate is held
+var hints: Array = [] ## the texts of the hints 1-9, in order
 
 
 static func parse(data: Dictionary) -> PlatformLevel:
@@ -31,6 +37,7 @@ static func parse(data: Dictionary) -> PlatformLevel:
 	level.name = data.get("name", "")
 	level.theme = data.get("theme", "longhouse")
 	level.entrance = data.get("entrance", "longhouse")
+	level.hints = data.get("hints", [])
 	var lines: PackedStringArray = str(data.map).split("\n")
 	var kept: Array[String] = []
 	for line in lines:
@@ -72,10 +79,24 @@ func rope(cx: int, cy: int) -> bool:
 	return at(cx, cy) == "|"
 
 
-## Stood on from above only: planks and the top of a ladder.
+## Stood on from above only: planks, the top of a ladder, and a drawbridge
+## that is down.
 func one_way(cx: int, cy: int) -> bool:
 	var c := at(cx, cy)
-	return c == "=" or (c == "H" and at(cx, cy + 1) != "H")
+	return c == "=" or (c == "H" and at(cx, cy + 1) != "H") or bridge(cx, cy)
+
+
+## A drawbridge cell whose deck is down.
+func bridge(cx: int, cy: int) -> bool:
+	var c := at(cx, cy)
+	return (c == "D" and open_gates.get("G", false)) or (c == "E" and open_gates.get("K", false))
+
+
+## The gates ("G" / "K") a pressure plate holds open, or "" if the cell is
+## not a plate.
+func plate(cx: int, cy: int) -> String:
+	var c := at(cx, cy)
+	return "G" if c == "_" else ("K" if c == "~" else "")
 
 
 ## Every cell with this character, as Vector2i.
